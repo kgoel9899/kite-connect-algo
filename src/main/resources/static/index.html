@@ -1,0 +1,326 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>NIFTY Strategy Logger</title>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <style>
+        body { font-family: Arial; margin: 20px; }
+        .container { display: flex; flex-wrap: wrap; gap: 20px; }
+        .panel { flex: 1; min-width: 300px; border: 1px solid #ddd; padding: 15px; border-radius: 5px; }
+        .leg-row {
+          display: flex;
+          gap: 10px;
+          margin-bottom: 8px;
+          align-items: center;
+          flex-wrap: wrap;
+        }
+        .leg-row select, .leg-row input {
+          padding: 6px;
+        }
+        .remove-leg {
+          color: red;
+          cursor: pointer;
+          font-size: 20px;
+        }
+        table {
+          width: 100%;
+          border-collapse: collapse;
+          margin-top: 10px;
+        }
+
+        table, th, td {
+          border: 1px solid #ccc;
+        }
+
+        th, td {
+          padding: 8px;
+          text-align: center;
+        }
+
+        th {
+          background-color: #f9f9f9;
+        }
+        .leg-cell {
+          white-space: pre-wrap;
+          font-family: monospace;
+          text-align: left;
+        }
+
+    </style>
+</head>
+<body>
+<h1>NIFTY ATM Multi-Trade Strategy</h1>
+
+<div class="container">
+    <div class="panel">
+        <h2>Authentication</h2>
+        <div id="authStatus">Not authenticated</div>
+        <button onclick="login()">Login to Kite</button>
+    </div>
+
+    <div class="panel">
+        <h2>Active Positions</h2>
+        <div id="activePositions">No active trades</div>
+    </div>
+
+</div>
+
+<!-- Create Trade Panel -->
+<div class="container" style="margin-top: 20px;">
+    <div class="panel" style="flex: 2;">
+        <h2>Create New Trade</h2>
+
+        <label>Index:
+            <select id="indexSelect" onchange="onIndexChange()">
+                <option value="NIFTY">NIFTY</option>
+                <option value="BANKNIFTY">BANKNIFTY</option>
+                <option value="FINNIFTY">FINNIFTY</option>
+                <option value="SENSEX">SENSEX</option>
+            </select>
+        </label>
+
+        <div id="legsContainer"></div>
+        <button onclick="addLeg()">+ Add Leg</button>
+        <button onclick="submitTrade()">Submit Trade</button>
+    </div>
+</div>
+
+<!-- Trade History -->
+<div class="container" style="margin-top: 20px;">
+    <div class="panel" style="flex: 2;">
+        <h2>Trade History</h2>
+        <div style="max-height: 300px; overflow-y: auto;">
+            <table id="tradeLog">
+                <thead>
+                <tr>
+                    <th>Time</th>
+                    <th>Trade ID</th>
+                    <th>Action</th>
+                    <th>Legs</th>
+                </tr>
+                </thead>
+                <tbody></tbody>
+            </table>
+        </div>
+    </div>
+</div>
+
+<script>
+    const lotSizes = {
+      NIFTY: 75,
+      SENSEX: 20,
+      FINNIFTY: 65,
+      BANKNIFTY: 30
+    };
+
+    const strikeSteps = {
+      NIFTY: 50,
+      BANKNIFTY: 100,
+      FINNIFTY: 50,
+      SENSEX: 100
+    };
+
+    function onIndexChange() {
+      const index = document.getElementById('indexSelect').value;
+      const lotSize = lotSizes[index];
+
+      // Update quantity fields in all legs to match the new lot size
+      document.querySelectorAll('.qtyInput').forEach(input => {
+        let currentQty = parseInt(input.value);
+        let multiplier = Math.max(1, Math.round(currentQty / lotSize)); // Avoid < 1
+        input.value = lotSize * multiplier;
+      });
+    }
+
+    function addLeg() {
+      const index = document.getElementById('indexSelect').value;
+      const lotSize = lotSizes[index];
+      const strikeStep = strikeSteps[index];
+      const defaultExpiry = 'Monthly';
+
+      const legRow = document.createElement("div");
+      legRow.className = "leg-row";
+
+      legRow.innerHTML = `
+        <select class="expiryTypeSelect">
+          <option value="Weekly" ${defaultExpiry === 'Weekly' ? 'selected' : ''}>Weekly</option>
+          <option value="Monthly" ${defaultExpiry === 'Monthly' ? 'selected' : ''}>Monthly</option>
+        </select>
+        <select class="optionType">
+          <option value="CE">CE</option>
+          <option value="PE">PE</option>
+        </select>
+        <select class="positionType">
+          <option value="BUY">BUY</option>
+          <option value="SELL">SELL</option>
+        </select>
+        <input type="number" class="spotPriceInput" placeholder="Spot Price" style="width: 100px;" />
+        <div>
+          <button type="button" onclick="adjustQty(this, -1)">-</button>
+          <input type="number" class="qtyInput" value="${lotSize}" readonly style="width: 60px; text-align: center;" />
+          <button type="button" onclick="adjustQty(this, 1)">+</button>
+        </div>
+        <span class="remove-leg" onclick="this.parentElement.remove()">🗑️</span>
+      `;
+      document.getElementById("legsContainer").appendChild(legRow);
+    }
+
+    function adjustQty(button, delta) {
+      const index = document.getElementById('indexSelect').value;
+      const lotSize = lotSizes[index];
+      const input = button.parentElement.querySelector(".qtyInput");
+      let value = parseInt(input.value) + delta * lotSize;
+      if (value < lotSize) value = lotSize;
+      input.value = value;
+    }
+
+    function submitTrade() {
+      const legs = [];
+      document.querySelectorAll('.leg-row').forEach(row => {
+        const expiryType = row.querySelector('.expiryTypeSelect').value;
+        const type = row.querySelector('.optionType').value;
+        const position = row.querySelector('.positionType').value;
+        const spotPrice = parseInt(row.querySelector('.spotPriceInput').value);
+        const quantity = parseInt(row.querySelector('.qtyInput').value);
+
+        if (isNaN(spotPrice)) {
+          alert("Please enter spot price for all legs.");
+          return;
+        }
+
+        legs.push({ expiryType, type, position, spotPrice, quantity });
+      });
+
+      if (legs.length === 0) {
+        alert("Add at least one leg");
+        return;
+      }
+
+      const index = document.getElementById('indexSelect').value;
+
+      const requestPayload = {
+        index: index,
+        legs: legs
+      };
+
+      fetch('/api/strategy/execute', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(requestPayload)
+      })
+        .then(response => response.text())
+        .then(msg => {
+          alert("Success: " + msg);
+        })
+        .catch(error => {
+          console.error('Error submitting trade:', error);
+          alert("Error submitting trade.");
+        });
+    }
+
+    function login() {
+      window.location.href = '/api/strategy/login';
+    }
+
+    function checkAuth() {
+      const urlParams = new URLSearchParams(window.location.search);
+      if (urlParams.has('login')) {
+        document.getElementById('authStatus').textContent =
+          urlParams.get('login') === 'success' ? 'Authenticated successfully!' : 'Authentication failed';
+      }
+    }
+
+    async function updateData() {
+      try {
+        const tradeData = await (await fetch('/api/strategy/trade-log')).text();
+        const tradeLines = tradeData.split('\n').slice(1).filter(l => l.trim());
+
+        const tradeMap = new Map();
+
+        // Build a map of tradeId to entry/exit legs
+        tradeLines.forEach(line => {
+          const [time, tradeId, action, leg] = line.split(',');
+          if (!tradeMap.has(tradeId)) {
+            tradeMap.set(tradeId, { time, tradeId, entries: [], exits: [] });
+          }
+          const record = tradeMap.get(tradeId);
+          if (action === 'ENTRY') {
+            record.entries.push(leg.trim());
+          } else if (action === 'EXIT') {
+            record.exits.push(leg.trim());
+          }
+        });
+
+        // Render only non-exited entry legs
+        const tradeRows = Array.from(tradeMap.values()).map(({ time, tradeId, entries, exits }) => {
+          const activeLegs = entries.filter(leg => !exits.includes(leg));
+          if (activeLegs.length === 0) return ''; // Don't show rows with no active legs
+
+          const legsHTML = activeLegs.map((s, i) =>
+            `<div>${s} <span style="color:red; cursor:pointer;" onclick="exitLeg('${tradeId}', ${i})">❌</span></div>`
+          ).join('');
+
+          return `<tr>
+            <td>${new Date(time).toLocaleTimeString()}</td>
+            <td><code>${tradeId}</code></td>
+            <td>ENTRY</td>
+            <td class="leg-cell">${legsHTML}</td>
+          </tr>`;
+        }).join('');
+
+        document.getElementById('tradeLog').tBodies[0].innerHTML = tradeRows;
+
+
+        const pnlText = await (await fetch('/api/strategy/pnl-log')).text();
+        const pnlLines = pnlText.split('\n').slice(1).filter(l => l.trim());
+        const pnlMap = new Map();
+        pnlLines.forEach(line => {
+          const [ts, tradeId, total] = line.split(',');
+          if (!pnlMap.has(tradeId)) pnlMap.set(tradeId, []);
+          pnlMap.get(tradeId).push({ ts: new Date(ts).toLocaleTimeString(), pnl: parseFloat(total) });
+        });
+
+        const allLabels = new Set();
+        pnlMap.forEach(rows => rows.forEach(r => allLabels.add(r.ts)));
+        const sortedLabels = Array.from(allLabels).sort();
+
+        const latest = Array.from(pnlMap.entries()).map(([tradeId, rows]) => {
+          const last = rows.at(-1);
+          return `<div><strong>Trade ${tradeId}</strong>: ₹${last?.pnl.toFixed(2)}</div>`;
+        }).join('');
+        document.getElementById('activePositions').innerHTML = latest || "No active trades";
+      } catch (error) {
+        console.error('Error updating data:', error);
+      }
+    }
+
+    function exitLeg(tradeId, legIndex) {
+      if (!confirm(`Exit leg ${legIndex + 1} of trade ${tradeId}?`)) return;
+
+      fetch(`/api/strategy/exit-leg?tradeId=${tradeId}&legIndex=${legIndex}`, {
+        method: 'POST'
+      })
+        .then(response => {
+          if (!response.ok) throw new Error('Failed to exit leg');
+          return response.text();
+        })
+        .then(msg => {
+          alert("Exited leg: " + msg);
+          updateData(); // refresh UI
+        })
+        .catch(err => {
+          console.error(err);
+          alert("Error exiting leg");
+        });
+    }
+
+
+    // Initial setup
+    checkAuth();
+    updateData();
+    onIndexChange();
+    setInterval(updateData, 10000);
+</script>
+</body>
+</html>
