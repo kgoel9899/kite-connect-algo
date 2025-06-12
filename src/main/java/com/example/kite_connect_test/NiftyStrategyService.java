@@ -16,7 +16,6 @@ import java.io.File;
 import java.io.FileWriter;
 import java.io.IOException;
 import java.io.PrintWriter;
-import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.YearMonth;
 import java.time.format.DateTimeFormatter;
@@ -24,13 +23,16 @@ import java.util.*;
 import java.util.concurrent.*;
 
 @Service
-public class NiftyStrategyService {
+public class NiftyStrategyService implements TickListener {
 
     @Autowired
     private ObjectMapper objectMapper;
 
     private final KiteConnect kiteConnect;
-    private final String apiSecret;
+
+    @Value("${kite.api.secret}")
+    private String apiSecret;
+
     private String accessToken;
 
     private final ScheduledExecutorService executor = Executors.newScheduledThreadPool(4);
@@ -46,19 +48,23 @@ public class NiftyStrategyService {
     // Instruments snapshot (for finding options etc.)
     private final List<Instrument> allInstruments = new ArrayList<>();
 
+//    @Autowired
+    private final TickerManager tickerManager;
+
     public static String getTimestamp() {
         return LocalDateTime.now().format(DateTimeFormatter.ISO_LOCAL_DATE_TIME);
     }
 
     @Autowired
-    public NiftyStrategyService(KiteConnect kiteConnect, @Value("${kite.api.secret}") String apiSecret) throws IOException, KiteException {
+    public NiftyStrategyService(KiteConnect kiteConnect, TickerManager tickerManager) throws IOException, KiteException {
         this.kiteConnect = kiteConnect;
-        this.apiSecret = apiSecret;
+        this.tickerManager = tickerManager;
         List<Instrument> nfoInstruments = kiteConnect.getInstruments("NFO");
         List<Instrument> bfoInstruments = kiteConnect.getInstruments("BFO");
         allInstruments.addAll(nfoInstruments);
         allInstruments.addAll(bfoInstruments);
         initializeLogFiles();
+        tickerManager.addListener(this);
     }
 
     private void initializeLogFiles() {
@@ -81,6 +87,7 @@ public class NiftyStrategyService {
         User user = kiteConnect.generateSession(requestToken, apiSecret);
         this.accessToken = user.accessToken;
         kiteConnect.setAccessToken(accessToken);
+        tickerManager.init(kiteConnect);
     }
 
     public void executeCustomStrategy(CustomTradeRequest request) {
@@ -97,7 +104,8 @@ public class NiftyStrategyService {
                     Instrument instrument = getInstrument(request.getIndex(), legDto.getSpotPrice(), legDto.getType(), expiry);
                     if (instrument == null) {
                         logError("Instrument not found: " + legDto);
-                        continue;
+                        trade.getLegs().clear();
+                        break;
                     }
 
                     double entryPrice = getOptionLTP(instrument);
@@ -129,16 +137,13 @@ public class NiftyStrategyService {
 
                 // Add CE leg
                 Instrument ce = getInstrument("NIFTY", atmStrike, "CE", "Weekly");
-                if (ce != null) {
+                // Add PE leg
+                Instrument pe = getInstrument("NIFTY", atmStrike, "PE", "Weekly");
+                if (ce != null && pe != null) {
                     double ceLtp = getOptionLTP(ce);
                     Leg ceLeg = new Leg(ce, ceLtp, 75, "SELL");
                     trade.addLeg(ceLeg);
                     logTrade("ENTRY", ceLeg, tradeId);
-                }
-
-                // Add PE leg
-                Instrument pe = getInstrument("NIFTY", atmStrike, "PE", "Weekly");
-                if (pe != null) {
                     double peLtp = getOptionLTP(pe);
                     Leg peLeg = new Leg(pe, peLtp, 75, "SELL");
                     trade.addLeg(peLeg);
@@ -188,7 +193,7 @@ public class NiftyStrategyService {
 
     // Scheduled PnL logger: every minute during market hours, update PnL of each active trade.
 //    @Scheduled(cron = "0 * 9-15 * * MON-FRI")
-    @Scheduled(fixedRate = 10000)
+    @Scheduled(fixedRate = 1000)
     public void minutePnLLogger() {
         if (activeTrades.isEmpty()) return;
 
@@ -241,9 +246,21 @@ public class NiftyStrategyService {
     }
 
     private double getOptionLTP(Instrument instrument) throws Exception, KiteException {
-        String instrumentKey = instrument.exchange + ":" + instrument.tradingsymbol;
-        return kiteConnect.getLTP(new String[]{instrumentKey})
-                .get(instrumentKey).lastPrice;
+        long token = instrument.instrument_token;
+        tickerManager.subscribeToken(token);
+        for (int i = 0; i < 10; i++) { // Retry for ~1000ms max
+            Double ltp = tickerManager.getLastLtp(token);
+            if (ltp != null) return ltp;
+            try {
+                Thread.sleep(100); // Wait for tick
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        }
+        throw new IllegalStateException("LTP not available after retries for token: " + token);
+//        String instrumentKey = instrument.exchange + ":" + instrument.tradingsymbol;
+//        return kiteConnect.getLTP(new String[]{instrumentKey})
+//                .get(instrumentKey).lastPrice;
     }
 
     // Find instrument based on underlying, strike, option type, and expiry > now.
@@ -296,5 +313,10 @@ public class NiftyStrategyService {
         Leg leg = legs.get(legIndex);
         leg.close(getOptionLTP(leg.instrument));
         logTrade("EXIT", leg, tradeId);
+    }
+
+    @Override
+    public void onLtpUpdate(long token, double ltp) {
+
     }
 }

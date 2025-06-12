@@ -212,6 +212,7 @@
         .then(response => response.text())
         .then(msg => {
           alert("Success: " + msg);
+          updateData(); // refresh UI
         })
         .catch(error => {
           console.error('Error submitting trade:', error);
@@ -251,15 +252,15 @@
             record.exits.push(leg.trim());
           }
         });
-
         // Render only non-exited entry legs
         const tradeRows = Array.from(tradeMap.values()).map(({ time, tradeId, entries, exits }) => {
           const activeLegs = entries.filter(leg => !exits.includes(leg));
           if (activeLegs.length === 0) return ''; // Don't show rows with no active legs
 
-          const legsHTML = activeLegs.map((s, i) =>
-            `<div>${s} <span style="color:red; cursor:pointer;" onclick="exitLeg('${tradeId}', ${i})">❌</span></div>`
-          ).join('');
+          const legsHTML = activeLegs.map((leg) => {
+              const indexInEntries = entries.indexOf(leg);
+              return `<div>${leg} <span style="color:red; cursor:pointer;" onclick="exitLeg('${tradeId}', ${indexInEntries})">❌</span></div>`;
+            }).join('');
 
           return `<tr>
             <td>${new Date(time).toLocaleTimeString()}</td>
@@ -315,12 +316,11 @@
         });
     }
 
-
     // Initial setup
     checkAuth();
     updateData();
     onIndexChange();
-    setInterval(updateData, 10000);
+    setInterval(updateData, 1000);
 </script>
 </body>
 </html>

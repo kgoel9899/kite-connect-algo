@@ -49,7 +49,11 @@
 			<artifactId>jackson-databind</artifactId>
 			<version>2.15.0</version> <!-- Use the latest version -->
 		</dependency>
-		<dependency>Add commentMore actions
+		<dependency>
+			<groupId>org.springframework.boot</groupId>
+			<artifactId>spring-boot-starter-websocket</artifactId>
+		</dependency>
+		<dependency>
 			<groupId>org.projectlombok</groupId>
 			<artifactId>lombok</artifactId>
 			<version>1.18.36</version>
@@ -57,7 +61,7 @@
 		</dependency>
 	</dependencies>
 
-	<build>Add commentMore actions
+	<build>
 		<plugins>
 			<plugin>
 				<groupId>org.apache.maven.plugins</groupId>

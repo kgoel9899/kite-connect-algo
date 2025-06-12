@@ -30,7 +30,8 @@ public class KiteController {
     public void callback(@RequestParam("request_token") String requestToken,
                          HttpServletResponse response) throws Exception, KiteException {
         strategyService.setAccessToken(requestToken);
-        response.sendRedirect("/?login=success");
+//        return "redirect:/index.html";
+        response.sendRedirect("/index.html");
 //        strategyService.executeStrategy();
 //        strategyService.minutePnLLogger();
     }
