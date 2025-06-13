@@ -39,9 +39,9 @@ public class TickerManager {
                 long token = tick.getInstrumentToken();
                 double ltp = tick.getLastTradedPrice();
                 latestLtps.put(token, ltp);
-                for (TickListener listener : listeners) {
-                    listener.onLtpUpdate(token, ltp);
-                }
+            }
+            for (TickListener listener : listeners) {
+                listener.onLtpUpdate();
             }
         });
 

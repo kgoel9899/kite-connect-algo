@@ -5,7 +5,7 @@ import lombok.Data;
 import java.util.List;
 
 @Data
-public class CustomTradeRequest {
+public class ClientTradeDto {
     private String index;
-    private List<LegDto> legs;
+    private List<ClientLegDto> legs;
 }

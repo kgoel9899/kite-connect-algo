@@ -37,7 +37,7 @@ public class Trade {
         for (Leg leg : legs) {
             double exitPrice = ltpMap.getOrDefault(leg.getSymbol(), leg.entryPrice);
             leg.close(exitPrice);
-            NiftyStrategyService.logTrade("EXIT", leg, tradeId);
+//            NiftyStrategyService.logTrade("EXIT", leg, tradeId);
 //            logTradeEvent(this, timestamp, leg);
         }
     }

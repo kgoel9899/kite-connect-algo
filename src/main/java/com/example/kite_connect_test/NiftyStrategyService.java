@@ -1,12 +1,18 @@
 package com.example.kite_connect_test;
 
-import com.example.kite_connect_test.dto.CustomTradeRequest;
-import com.example.kite_connect_test.dto.LegDto;
+import com.example.kite_connect_test.dto.ClientTradeDto;
+import com.example.kite_connect_test.dto.ClientLegDto;
+import com.example.kite_connect_test.dto.ServerLegDto;
+import com.example.kite_connect_test.dto.ServerTradeDto;
+import com.example.kite_connect_test.model.LegEntity;
+import com.example.kite_connect_test.model.TradeEntity;
+import com.example.kite_connect_test.repository.TradeRepository;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.zerodhatech.kiteconnect.KiteConnect;
 import com.zerodhatech.kiteconnect.kitehttp.exceptions.KiteException;
 import com.zerodhatech.models.Instrument;
 import com.zerodhatech.models.User;
+import jakarta.transaction.Transactional;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.scheduling.annotation.Scheduled;
@@ -17,10 +23,10 @@ import java.io.FileWriter;
 import java.io.IOException;
 import java.io.PrintWriter;
 import java.time.LocalDateTime;
-import java.time.YearMonth;
 import java.time.format.DateTimeFormatter;
 import java.util.*;
 import java.util.concurrent.*;
+import java.util.stream.Collectors;
 
 @Service
 public class NiftyStrategyService implements TickListener {
@@ -37,7 +43,7 @@ public class NiftyStrategyService implements TickListener {
 
     private final ScheduledExecutorService executor = Executors.newScheduledThreadPool(4);
 
-    private final Map<String, Trade> activeTrades = new ConcurrentHashMap<>();
+    private final Map<Long, TradeEntity> activeTrades = new ConcurrentHashMap<>();
     private final List<Trade> closedTrades = new CopyOnWriteArrayList<>();
 
     // Main CSV log paths
@@ -48,8 +54,14 @@ public class NiftyStrategyService implements TickListener {
     // Instruments snapshot (for finding options etc.)
     private final List<Instrument> allInstruments = new ArrayList<>();
 
+    @Autowired
+    private TradeRepository tradeRepository;
+
 //    @Autowired
     private final TickerManager tickerManager;
+
+    @Autowired
+    private TradeWebSocketPublisher webSocketPublisher;
 
     public static String getTimestamp() {
         return LocalDateTime.now().format(DateTimeFormatter.ISO_LOCAL_DATE_TIME);
@@ -79,7 +91,6 @@ public class NiftyStrategyService implements TickListener {
                 writer.println(header);
             }
         } catch (IOException e) {
-            logError("Failed to initialize " + filename + ": " + e.getMessage());
         }
     }
 
@@ -90,38 +101,32 @@ public class NiftyStrategyService implements TickListener {
         tickerManager.init(kiteConnect);
     }
 
-    public void executeCustomStrategy(CustomTradeRequest request) {
-        executor.execute(() -> {
+    public void executeCustomStrategy(ClientTradeDto request) {
+//        executor.execute(() -> {
             try {
-                String tradeId = UUID.randomUUID().toString();
-                double niftySpot = request.getLegs().isEmpty() ? 0 : request.getLegs().get(0).getSpotPrice();
-                int atmStrike = (int) (Math.round(niftySpot / 50.0) * 50);
-
-                Trade trade = new Trade(tradeId, niftySpot, atmStrike);
-
-                for (LegDto legDto : request.getLegs()) {
+                TradeEntity trade = new TradeEntity();
+                trade.setEntryTimestamp(getTimestamp());
+                for (ClientLegDto legDto : request.getLegs()) {
                     String expiry = legDto.getExpiryType();
                     Instrument instrument = getInstrument(request.getIndex(), legDto.getSpotPrice(), legDto.getType(), expiry);
-                    if (instrument == null) {
-                        logError("Instrument not found: " + legDto);
-                        trade.getLegs().clear();
-                        break;
-                    }
-
-                    double entryPrice = getOptionLTP(instrument);
-                    Leg leg = new Leg(instrument, entryPrice, legDto.getQuantity(), legDto.getPosition());
+                    long token = instrument.instrument_token;
+                    double entryPrice = getOptionLTP(token);
+                    LegEntity leg = new LegEntity();
+                    leg.setInsToken(token);
+                    leg.setSymbol(instrument.tradingsymbol);
+                    leg.setEntryPrice(entryPrice);
+                    leg.setQty(legDto.getQuantity());
+                    leg.setBuysell(legDto.getPosition());
                     trade.addLeg(leg);
-                    logTrade("ENTRY", leg, tradeId);
                 }
-
-                if (!trade.getLegs().isEmpty()) {
-                    activeTrades.put(tradeId, trade);
-                }
-            } catch (Exception | KiteException e) {
-                logError("Custom Strategy Error: " + e.getMessage());
+                TradeEntity savedTrade = tradeRepository.save(trade);
+                ServerTradeDto serverTradeDto = convertToDto(savedTrade);
+                webSocketPublisher.sendTradeUpdate(serverTradeDto);  // 🔥 Push update
+                getAllTrades();
+            } catch (Exception e) {
             }
-        });
-    }
+        }
+//    }
 
     // Sample scheduled entry: at 9:30AM on weekdays, start a new trade.
     @Scheduled(cron = "0 30 9 * * MON-FRI")
@@ -130,112 +135,76 @@ public class NiftyStrategyService implements TickListener {
             try {
                 double niftySpot = getNiftySpotPrice();
                 int atmStrike = (int) (Math.round(niftySpot / 50) * 50);
-
-                // Create new trade
-                String tradeId = UUID.randomUUID().toString();
-                Trade trade = new Trade(tradeId, niftySpot, atmStrike);
-
-                // Add CE leg
+                TradeEntity trade = new TradeEntity();
+                trade.setEntryTimestamp(getTimestamp());
                 Instrument ce = getInstrument("NIFTY", atmStrike, "CE", "Weekly");
-                // Add PE leg
+                long cetoken = ce.instrument_token;
                 Instrument pe = getInstrument("NIFTY", atmStrike, "PE", "Weekly");
-                if (ce != null && pe != null) {
-                    double ceLtp = getOptionLTP(ce);
-                    Leg ceLeg = new Leg(ce, ceLtp, 75, "SELL");
-                    trade.addLeg(ceLeg);
-                    logTrade("ENTRY", ceLeg, tradeId);
-                    double peLtp = getOptionLTP(pe);
-                    Leg peLeg = new Leg(pe, peLtp, 75, "SELL");
-                    trade.addLeg(peLeg);
-                    logTrade("ENTRY", peLeg, tradeId);
-                }
+                long petoken = pe.instrument_token;
+                double ceLtp = getOptionLTP(cetoken);
+                LegEntity ceLeg = new LegEntity();
+                ceLeg.setInsToken(cetoken);
+                ceLeg.setSymbol(ce.tradingsymbol);
+                ceLeg.setEntryPrice(ceLtp);
+                ceLeg.setQty(75);
+                ceLeg.setBuysell("SELL");
+                trade.addLeg(ceLeg);
 
-                if (!trade.legs.isEmpty()) {
-                    activeTrades.put(tradeId, trade);
-                }
+                double peLtp = getOptionLTP(petoken);
+                LegEntity peLeg = new LegEntity();
+                peLeg.setInsToken(petoken);
+                peLeg.setSymbol(pe.tradingsymbol);
+                peLeg.setEntryPrice(peLtp);
+                peLeg.setQty(75);
+                peLeg.setBuysell("SELL");
+                trade.addLeg(peLeg);
+
+                TradeEntity savedTrade = tradeRepository.save(trade);
+                ServerTradeDto dto = convertToDto(savedTrade);
+                webSocketPublisher.sendTradeUpdate(dto);
+                getAllTrades();
             } catch (Exception | KiteException e) {
-                logError("Strategy Entry Error: " + e.getMessage());
             }
         });
     }
 
     // Sample scheduled exit: at 3:15PM on weekdays, square off all active trades.
     @Scheduled(cron = "0 15 15 * * MON-FRI")
+    @Transactional
     public void squareOff() {
-        if (activeTrades.isEmpty()) return;
-
-        executor.execute(() -> {
+        for (TradeEntity trade : activeTrades.values()) {
             try {
-                for (String tradeId : new ArrayList<>(activeTrades.keySet())) {
-                    Trade trade = activeTrades.get(tradeId);
-
-                    // Build LTP map using your existing getOptionLtp
-                    Map<String, Double> ltpMap = new HashMap<>();
-                    for (Leg leg : trade.getLegs()) {
-                        String symbol = leg.instrument.getTradingsymbol();
-                        double ltp = getOptionLTP(leg.instrument);
-                        ltpMap.put(symbol, ltp);
-                    }
-
-                    // Close and move the trade
-                    trade.close(ltpMap);
-                    activeTrades.remove(tradeId);
-                    closedTrades.add(trade);
+                trade.setExitTimestamp(getTimestamp());
+                for (LegEntity leg : trade.getLegs()) {
+                    if (leg.isClosed()) continue;
+                    double ltp = getOptionLTP(leg.getInsToken());
+                    leg.setExitPrice(ltp);
+                    leg.setClosed(true);
+                    tickerManager.unsubscribeToken(leg.getInsToken());
                 }
+                trade.setClosed(true);
+                trade.setExitTimestamp(getTimestamp());
+                TradeEntity savedTrade = tradeRepository.save(trade);
+                ServerTradeDto dto = convertToDto(savedTrade);
+                webSocketPublisher.sendTradeUpdate(dto);
+                getAllTrades();
             } catch (Exception e) {
-                logError("Square Off Error: " + e.getMessage());
-            } catch (KiteException e) {
                 throw new RuntimeException(e);
             }
-        });
+        }
     }
 
 
     // Scheduled PnL logger: every minute during market hours, update PnL of each active trade.
 //    @Scheduled(cron = "0 * 9-15 * * MON-FRI")
-    @Scheduled(fixedRate = 1000)
+//    @Scheduled(fixedRate = 1000)
     public void minutePnLLogger() {
-        if (activeTrades.isEmpty()) return;
-
-        executor.execute(() -> {
+        for (TradeEntity trade : tradeRepository.findByClosedFalse()) {
             try {
-                for (Trade trade : activeTrades.values()) {
-                    Map<String, Double> ltpMap = new HashMap<>();
-
-                    for (Leg leg : trade.getLegs()) {
-                        double ltp = getOptionLTP(leg.instrument); // Use simplified LTP fetch
-                        ltpMap.put(leg.instrument.getTradingsymbol(), ltp);
-                        logTradeEvent(trade, leg);
-                    }
-
-                    trade.logPnL(ltpMap); // Pass symbol -> LTP map
-                }
-            } catch (Exception | KiteException e) {
-                logError("PnL Logger Error: " + e.getMessage());
+                double total = calculatePnl(trade);
+            } catch (Exception e) {
+                throw new RuntimeException(e);
             }
-        });
-    }
-
-    // Log trade summary to the main trade_log.csv file.
-    static void logTrade(String action, Leg leg, String tradeId) {
-        String logEntry = String.format("%s,%s,%s,%s",
-                getTimestamp(),
-                tradeId,
-                action,
-                leg.toString());
-        logToFile(TRADE_LOG, logEntry);
-    }
-
-    private void logTradeEvent(Trade trade, Leg leg) throws KiteException, Exception {
-        String logEntry = String.format("%s,%s,%s,%.2f,%.2f,%.2f,%.2f",
-                getTimestamp(), trade.tradeId, leg.getSymbol(), leg.entryPrice,
-                leg.exitPrice != null ? leg.exitPrice : 0.0,
-                getOptionLTP(leg.instrument),
-                leg.getPnL());
-        try (PrintWriter writer = new PrintWriter(new FileWriter(trade.tradeLogFile, true))) {
-            writer.println(logEntry);
-        } catch (IOException e) {
-            System.err.println("Error writing to trade log for " + trade.tradeId + ": " + e.getMessage());
         }
     }
 
@@ -245,8 +214,8 @@ public class NiftyStrategyService implements TickListener {
                 .get(instrumentKey).lastPrice;
     }
 
-    private double getOptionLTP(Instrument instrument) throws Exception, KiteException {
-        long token = instrument.instrument_token;
+    private double getOptionLTP(long token) {
+//        long token = instrument.instrument_token;
         tickerManager.subscribeToken(token);
         for (int i = 0; i < 10; i++) { // Retry for ~1000ms max
             Double ltp = tickerManager.getLastLtp(token);
@@ -265,7 +234,6 @@ public class NiftyStrategyService implements TickListener {
 
     // Find instrument based on underlying, strike, option type, and expiry > now.
     public Instrument getInstrument(String underlying, int strikePrice, String optionType, String expiry) {
-        YearMonth currMonth = YearMonth.now();
         Date reqExpiry = new Date(Long.MAX_VALUE);
         Date now = new Date();
         Instrument reqInst = null;
@@ -291,32 +259,81 @@ public class NiftyStrategyService implements TickListener {
         return reqInst;
     }
 
-    private static void logToFile(String filename, String content) {
-        try (PrintWriter writer = new PrintWriter(new FileWriter(filename, true))) {
-            writer.println(content);
-        } catch (IOException e) {
-            System.err.println("Failed to log to " + filename + ": " + e.getMessage());
+    @Transactional
+    public void exitLeg(long tradeId, int legIndex) throws Exception {
+        TradeEntity trade = activeTrades.get(tradeId);
+        List<LegEntity> legs = trade.getLegs();
+        if (legIndex < 0 || legIndex >= legs.size()) throw new Exception("Leg data is wrong.");
+        LegEntity leg = legs.get(legIndex);
+        leg.setExitPrice(getOptionLTP(leg.getInsToken()));
+        leg.setClosed(true);
+        boolean open = false;
+        for (LegEntity currLeg : legs) {
+            if (!currLeg.isClosed()) {
+                open = true;
+                break;
+            }
         }
+        if (!open) {
+            trade.setClosed(true);
+            trade.setExitTimestamp(getTimestamp());
+        }
+        tickerManager.unsubscribeToken(leg.getInsToken());
+        TradeEntity savedTrade = tradeRepository.save(trade);
+
+        ServerTradeDto dto = convertToDto(savedTrade);
+        webSocketPublisher.sendTradeUpdate(dto);
+
+        getAllTrades();
     }
 
-    private void logError(String message) {
-        logToFile(ERROR_LOG, LocalDateTime.now() + " - " + message);
-    }
-
-    public void exitLeg(String tradeId, int legIndex) throws Exception, KiteException {
-        Trade trade = activeTrades.get(tradeId);
-        List<Leg> legs = trade.getLegs();
-        if(legs.size() <= legIndex) {
-            logError("Can't exit leg index = " + legIndex + " as the trade itself does not contain these many trades.");
-            return;
+    private Double calculatePnl(TradeEntity trade) {
+        double total = 0;
+        for (LegEntity leg : trade.getLegs()) {
+            double ltp = leg.isClosed() ? leg.getExitPrice() : getOptionLTP(leg.getInsToken());
+            double diff = leg.getBuysell().equals("SELL") ? leg.getEntryPrice() - ltp : ltp - leg.getEntryPrice();
+            total += diff * leg.getQty();
         }
-        Leg leg = legs.get(legIndex);
-        leg.close(getOptionLTP(leg.instrument));
-        logTrade("EXIT", leg, tradeId);
+        return total;
     }
 
     @Override
-    public void onLtpUpdate(long token, double ltp) {
+    public void onLtpUpdate() {
+        for (TradeEntity trade : activeTrades.values()) {
+            ServerTradeDto tradeDto = convertToDto(trade);
+            webSocketPublisher.sendTradeUpdate(tradeDto);
+        }
+    }
 
+    public List<ServerTradeDto> getAllTrades() {
+        List<TradeEntity> trades = tradeRepository.findAllByOrderByEntryTimestampDesc();
+        activeTrades.clear();
+        for (TradeEntity trade : trades) {
+            if (!trade.isClosed()) {
+                activeTrades.put(trade.getTradeId(), trade);
+            }
+        }
+        return trades.stream().map(this::convertToDto).collect(Collectors.toList());
+    }
+
+    public ServerTradeDto convertToDto(TradeEntity trade) {
+        List<ServerLegDto> legDtos = trade.getLegs().stream().map(leg -> new ServerLegDto(
+                leg.getSymbol(),
+                leg.getEntryPrice(),
+                leg.getExitPrice(),
+                leg.getQty(),
+                leg.getBuysell(),
+                leg.isClosed(),
+                leg.getInsToken()
+        )).collect(Collectors.toList());
+
+        return new ServerTradeDto(
+                trade.getTradeId(),
+                trade.getEntryTimestamp(),
+                trade.getExitTimestamp(),
+                legDtos,
+                trade.isClosed(),
+                calculatePnl(trade)
+        );
     }
 }
