@@ -1,4 +1,4 @@
-package com.example.kite_connect_test;
+package com.example.kite_connect_test.websocket.publisher;
 
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.messaging.simp.SimpMessagingTemplate;

@@ -1,13 +1,13 @@
-package com.example.kite_connect_test;
+package com.example.kite_connect_test.controller;
 
+import com.example.kite_connect_test.websocket.publisher.AuthWebSocketPublisher;
+import com.example.kite_connect_test.service.NiftyStrategyService;
 import com.example.kite_connect_test.dto.ClientTradeDto;
 import com.example.kite_connect_test.dto.ServerTradeDto;
 import com.zerodhatech.kiteconnect.KiteConnect;
 import com.zerodhatech.kiteconnect.kitehttp.exceptions.KiteException;
 import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.core.io.FileSystemResource;
-import org.springframework.core.io.Resource;
 import org.springframework.http.ResponseEntity;
 import org.springframework.messaging.handler.annotation.MessageMapping;
 import org.springframework.web.bind.annotation.*;
@@ -50,14 +50,9 @@ public class KiteController {
     @PostMapping("/exit-leg")
     public ResponseEntity<String> exitLeg(
             @RequestParam long tradeId,
-            @RequestParam int legIndex) throws Exception, KiteException {
+            @RequestParam int legIndex) throws Exception {
         strategyService.exitLeg(tradeId, legIndex);
         return ResponseEntity.ok("Exited leg " + legIndex + " of " + tradeId);
-    }
-
-    @GetMapping("/trade-log")
-    public Resource getTradeLog() {
-        return new FileSystemResource(NiftyStrategyService.TRADE_LOG);
     }
 
     @MessageMapping("/client-ready")
@@ -68,10 +63,5 @@ public class KiteController {
     @GetMapping("/trades")
     public List<ServerTradeDto> getAllTrades() {
         return strategyService.getAllTrades();
-    }
-
-    @GetMapping("/pnl-log")
-    public Resource getPnlLog() {
-        return new FileSystemResource(NiftyStrategyService.PNL_LOG);
     }
 }

@@ -101,12 +101,6 @@
         <div id="authStatus">Not authenticated</div>
         <button onclick="login()">Login to Kite</button>
     </div>
-
-    <div class="panel">
-        <h2>Active Positions</h2>
-        <div id="activePositions">No active trades</div>
-    </div>
-
 </div>
 
 <!-- Create Trade Panel -->
@@ -133,7 +127,7 @@
 <div class="container" style="margin-top: 20px;">
     <div class="panel" style="flex: 2;">
         <h2>Trade History</h2>
-        <div style="max-height: 300px; overflow-y: auto;">
+        <div>
             <table id="tradeLog">
                 <thead>
                 <tr>
@@ -280,7 +274,7 @@
       const socket = new SockJS('/ws');
       stompClient = Stomp.over(socket);
 
-<!--      to disable verbode debugging -->
+<!--      to disable verbose debugging -->
       stompClient.debug = () => {};
 
       stompClient.connect({}, () => {
@@ -334,9 +328,6 @@
       }
     }
 
-
-
-
     function closeLeg(tradeId, legIndex) {
       if (!confirm("Are you sure you want to close this leg?")) return;
 
@@ -355,7 +346,6 @@
           alert("Error exiting leg");
         });
     }
-
 
     async function updateData() {
       try {

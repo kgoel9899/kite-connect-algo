@@ -1,4 +1,4 @@
-package com.example.kite_connect_test;
+package com.example.kite_connect_test.websocket.publisher;
 
 import com.example.kite_connect_test.dto.ServerTradeDto;
 import org.springframework.messaging.simp.SimpMessagingTemplate;

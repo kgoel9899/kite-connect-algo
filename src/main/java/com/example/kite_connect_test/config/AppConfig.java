@@ -1,4 +1,4 @@
-package com.example.kite_connect_test;
+package com.example.kite_connect_test.config;
 
 import com.zerodhatech.kiteconnect.KiteConnect;
 import org.springframework.beans.factory.annotation.Value;

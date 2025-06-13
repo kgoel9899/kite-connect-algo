@@ -7,5 +7,4 @@ import java.util.List;
 
 public interface TradeRepository extends JpaRepository<TradeEntity, Long> {
     List<TradeEntity> findByClosedFalse();
-    List<TradeEntity> findAllByOrderByEntryTimestampDesc();
 }

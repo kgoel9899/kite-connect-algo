@@ -1,10 +1,14 @@
 package com.example.kite_connect_test.dto;
 
-import lombok.Data;
+import lombok.*;
 
 import java.util.List;
 
 @Data
+@Getter
+@Setter
+@AllArgsConstructor
+@NoArgsConstructor
 public class ClientTradeDto {
     private String index;
     private List<ClientLegDto> legs;

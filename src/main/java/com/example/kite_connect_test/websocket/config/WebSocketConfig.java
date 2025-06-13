@@ -1,4 +1,4 @@
-package com.example.kite_connect_test;
+package com.example.kite_connect_test.websocket.config;
 
 import org.springframework.context.annotation.Configuration;
 import org.springframework.messaging.simp.config.MessageBrokerRegistry;
