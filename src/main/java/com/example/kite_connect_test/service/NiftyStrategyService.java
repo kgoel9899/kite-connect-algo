@@ -45,7 +45,7 @@ public class NiftyStrategyService implements TickListener {
     private TradeWebSocketPublisher webSocketPublisher;
 
     @Autowired
-    public NiftyStrategyService(KiteConnect kiteConnect, TickerManager tickerManager) {
+    public NiftyStrategyService(KiteConnect kiteConnect, TickerManager tickerManager) throws KiteException, Exception {
         this.kiteConnect = kiteConnect;
         this.tickerManager = tickerManager;
         tickerManager.addListener(this);
@@ -72,6 +72,13 @@ public class NiftyStrategyService implements TickListener {
         this.accessToken = user.accessToken;
         kiteConnect.setAccessToken(accessToken);
         tickerManager.init(kiteConnect);
+        System.out.println("Access Token = " + kiteConnect.getAccessToken());
+    }
+
+    public void setManualAccessToken(String token) throws KiteException {
+        this.accessToken = token;
+        kiteConnect.setAccessToken(accessToken);
+        tickerManager.init(kiteConnect);
     }
 
     @Transactional
@@ -91,10 +98,14 @@ public class NiftyStrategyService implements TickListener {
             leg.setBuysell(legDto.getPosition());
             trade.addLeg(leg);
         }
-        TradeEntity savedTrade = tradeRepository.save(trade);
-        ServerTradeDto serverTradeDto = convertToDto(savedTrade);
-        webSocketPublisher.sendTradeUpdate(serverTradeDto);
-        getAllTrades();
+        if(!request.isReal()) {
+            TradeEntity savedTrade = tradeRepository.save(trade);
+            ServerTradeDto serverTradeDto = convertToDto(savedTrade);
+            webSocketPublisher.sendTradeUpdate(serverTradeDto);
+            getAllTrades();
+        } else {
+            System.out.println("Requested real trade");
+        }
     }
 
     // Sample scheduled entry: at 9:30AM on weekdays, start a new trade.

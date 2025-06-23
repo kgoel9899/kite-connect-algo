@@ -14,6 +14,7 @@ import org.springframework.web.bind.annotation.*;
 
 import java.io.IOException;
 import java.util.List;
+import java.util.Map;
 
 @RestController
 @RequestMapping("/api/strategy")
@@ -63,5 +64,17 @@ public class KiteController {
     @GetMapping("/trades")
     public List<ServerTradeDto> getAllTrades() {
         return strategyService.getAllTrades();
+    }
+
+    @PostMapping("/set-token")
+    public void setToken(@RequestBody Map<String, String> body, HttpServletResponse response) {
+        String token = body.get("accessToken");
+        try {
+            strategyService.setManualAccessToken(token);
+            authenticated = true;
+            response.sendRedirect("/index.html");
+        } catch (Exception | KiteException e) {
+            e.printStackTrace();
+        }
     }
 }

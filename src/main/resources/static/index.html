@@ -100,6 +100,10 @@
         <h2>Authentication</h2>
         <div id="authStatus">Not authenticated</div>
         <button onclick="login()">Login to Kite</button>
+        <hr>
+        <label>Manually Set Access Token:</label><br>
+        <input type="text" id="manualToken" placeholder="Paste access token here" style="width: 100%;" />
+        <button onclick="setAccessToken()">Set Token</button>
     </div>
 </div>
 
@@ -119,7 +123,9 @@
 
         <div id="legsContainer"></div>
         <button onclick="addLeg()">+ Add Leg</button>
-        <button onclick="submitTrade()">Submit Trade</button>
+        <button onclick="submitTrade(true)">Submit Real Trade</button>
+        <button onclick="submitTrade(false)">Submit Paper Trade</button>
+
     </div>
 </div>
 
@@ -212,7 +218,7 @@
       input.value = value;
     }
 
-    function submitTrade() {
+    function submitTrade(isReal) {
       const legs = [];
       document.querySelectorAll('.leg-row').forEach(row => {
         const expiryType = row.querySelector('.expiryTypeSelect').value;
@@ -238,8 +244,10 @@
 
       const requestPayload = {
         index: index,
-        legs: legs
+        legs: legs,
+        real: isReal
       };
+      console.log(requestPayload);
 
       fetch('/api/strategy/execute', {
         method: 'POST',
@@ -355,6 +363,35 @@
       } catch (err) {
         console.error("Failed to fetch trade data:", err);
       }
+    }
+
+    function setAccessToken() {
+      const token = document.getElementById("manualToken").value;
+      if (!token) {
+        alert("Please enter a token");
+        return;
+      }
+
+      fetch('/api/strategy/set-token', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ accessToken: token })
+      })
+        .then(res => {
+          if (res.ok) {
+            document.getElementById('authStatus').textContent = 'Access token set successfully!';
+            // Manually send the STOMP client-ready message to load all the trades from the DB
+            if (stompClient && stompClient.connected) {
+              stompClient.send("/app/client-ready", {}, {});
+            }
+          } else {
+            alert("Failed to set token");
+          }
+        })
+        .catch(err => {
+          console.error("Error setting token:", err);
+          alert("Error setting token");
+        });
     }
 
     // Initial setup

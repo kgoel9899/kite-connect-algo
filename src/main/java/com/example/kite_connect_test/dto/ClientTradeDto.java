@@ -12,4 +12,5 @@ import java.util.List;
 public class ClientTradeDto {
     private String index;
     private List<ClientLegDto> legs;
+    private boolean real;
 }
