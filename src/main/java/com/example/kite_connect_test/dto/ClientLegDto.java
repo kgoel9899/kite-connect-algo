@@ -13,4 +13,5 @@ public class ClientLegDto {
     private String position;  // BUY or SELL
     private int spotPrice;
     private int quantity;
+    private Double stopLossRupees; // Optional leg-level SL
 }

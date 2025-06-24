@@ -20,6 +20,7 @@ public class LegEntity {
     private int qty;
     private String buysell;
     private boolean closed = false;
+    private Double stopLossRupees;
 
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "trade_id")

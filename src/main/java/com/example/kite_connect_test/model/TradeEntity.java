@@ -18,6 +18,9 @@ public class TradeEntity {
     private String entryTimestamp;
     private String exitTimestamp;
     private boolean closed = false;
+    private double pnl = 0;
+    private boolean intraday;
+    private Double stopLossRupees;
 
     @OneToMany(mappedBy = "trade", cascade = CascadeType.ALL, orphanRemoval = true, fetch = FetchType.EAGER)
     private List<LegEntity> legs = new ArrayList<>();

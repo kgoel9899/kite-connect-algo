@@ -13,4 +13,6 @@ public class ClientTradeDto {
     private String index;
     private List<ClientLegDto> legs;
     private boolean real;
+    private boolean intraday;
+    private Double stopLossRupees; // Optional trade-level SL
 }

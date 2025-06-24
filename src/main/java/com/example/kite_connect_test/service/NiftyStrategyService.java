@@ -85,6 +85,8 @@ public class NiftyStrategyService implements TickListener {
     public void executeCustomStrategy(ClientTradeDto request) {
         TradeEntity trade = new TradeEntity();
         trade.setEntryTimestamp(StrategyUtil.getTimestamp());
+        trade.setIntraday(request.isIntraday());
+        trade.setStopLossRupees(request.getStopLossRupees());
         for (ClientLegDto legDto : request.getLegs()) {
             String expiry = legDto.getExpiryType();
             Instrument instrument = getInstrument(request.getIndex(), legDto.getSpotPrice(), legDto.getType(), expiry);
@@ -96,6 +98,7 @@ public class NiftyStrategyService implements TickListener {
             leg.setEntryPrice(entryPrice);
             leg.setQty(legDto.getQuantity());
             leg.setBuysell(legDto.getPosition());
+            leg.setStopLossRupees(legDto.getStopLossRupees());
             trade.addLeg(leg);
         }
         if(!request.isReal()) {
@@ -117,6 +120,7 @@ public class NiftyStrategyService implements TickListener {
             int atmStrike = (int) (Math.round(niftySpot / 50) * 50);
             TradeEntity trade = new TradeEntity();
             trade.setEntryTimestamp(StrategyUtil.getTimestamp());
+            trade.setIntraday(true);
             Instrument ce = getInstrument("NIFTY", atmStrike, "CE", "Weekly");
             long cetoken = ce.instrument_token;
             Instrument pe = getInstrument("NIFTY", atmStrike, "PE", "Weekly");
@@ -149,25 +153,13 @@ public class NiftyStrategyService implements TickListener {
         }
     }
 
-    // Sample scheduled exit: at 3:15PM on weekdays, square off all active trades.
+    // Sample scheduled exit: at 3:15PM on weekdays, square off all active intraday trades.
     @Scheduled(cron = "0 15 15 * * MON-FRI")
     @Transactional
     public void squareOff() {
         for (TradeEntity trade : activeTrades.values()) {
-            trade.setExitTimestamp(StrategyUtil.getTimestamp());
-            for (LegEntity leg : trade.getLegs()) {
-                if (leg.isClosed()) continue;
-                double ltp = getOptionLTP(leg.getInsToken());
-                leg.setExitPrice(ltp);
-                leg.setClosed(true);
-                tickerManager.unsubscribeToken(leg.getInsToken());
-            }
-            trade.setClosed(true);
-            trade.setExitTimestamp(StrategyUtil.getTimestamp());
-            TradeEntity savedTrade = tradeRepository.save(trade);
-            ServerTradeDto dto = convertToDto(savedTrade);
-            webSocketPublisher.sendTradeUpdate(dto);
-            getAllTrades();
+            if(!trade.isIntraday()) continue;
+            exitTrade(trade);
         }
     }
 
@@ -226,14 +218,24 @@ public class NiftyStrategyService implements TickListener {
         return reqInst;
     }
 
+    private void exitTrade(TradeEntity trade) {
+        if(trade.isClosed()) return;
+        List<LegEntity> tradeLegs = trade.getLegs();
+        for (int i=0;i<tradeLegs.size();i++) {
+            exitLeg(trade.getTradeId(), i);
+        }
+    }
+
     @Transactional
-    public void exitLeg(long tradeId, int legIndex) throws Exception {
+    public void exitLeg(long tradeId, int legIndex) {
         TradeEntity trade = activeTrades.get(tradeId);
         List<LegEntity> legs = trade.getLegs();
-        if (legIndex < 0 || legIndex >= legs.size()) throw new Exception("Leg data is wrong.");
+//        if (legIndex < 0 || legIndex >= legs.size()) throw new Exception("Leg data is wrong.");
         LegEntity leg = legs.get(legIndex);
+        if(leg.isClosed()) return;
         leg.setExitPrice(getOptionLTP(leg.getInsToken()));
         leg.setClosed(true);
+        trade.setPnl(trade.getPnl() + calculateLegPnl(leg));
         boolean open = false;
         for (LegEntity currLeg : legs) {
             if (!currLeg.isClosed()) {
@@ -254,14 +256,40 @@ public class NiftyStrategyService implements TickListener {
         getAllTrades();
     }
 
-    private Double calculatePnl(TradeEntity trade) {
+    private double getLegDiff(LegEntity leg) {
+        double ltp = leg.isClosed() ? leg.getExitPrice() : getOptionLTP(leg.getInsToken());
+        return leg.getBuysell().equals("SELL") ? leg.getEntryPrice() - ltp : ltp - leg.getEntryPrice();
+    }
+
+    private Double calculateLegPnl(LegEntity leg) {
+        double diff = getLegDiff(leg);
+        return diff * leg.getQty();
+    }
+
+    private Double calculateTradePnl(TradeEntity trade) {
         double total = 0;
         for (LegEntity leg : trade.getLegs()) {
-            double ltp = leg.isClosed() ? leg.getExitPrice() : getOptionLTP(leg.getInsToken());
-            double diff = leg.getBuysell().equals("SELL") ? leg.getEntryPrice() - ltp : ltp - leg.getEntryPrice();
-            total += diff * leg.getQty();
+            total += calculateLegPnl(leg);
         }
         return total;
+    }
+
+    private void checkForSL(TradeEntity trade) {
+        List<LegEntity> tradeLegs = trade.getLegs();
+        double totalDiff = 0;
+        for(int i=0;i<tradeLegs.size();i++) {
+            LegEntity leg = tradeLegs.get(i);
+            double diff = getLegDiff(leg);
+            totalDiff += diff;
+            if(leg.isClosed()) continue;
+            if(leg.getStopLossRupees() == null) continue;
+            if(diff <= -leg.getStopLossRupees()) {
+                exitLeg(trade.getTradeId(), i);
+            }
+        }
+        if(totalDiff <= -trade.getStopLossRupees()) {
+            exitTrade(trade);
+        }
     }
 
     @Override
@@ -269,6 +297,7 @@ public class NiftyStrategyService implements TickListener {
         for (TradeEntity trade : activeTrades.values()) {
             ServerTradeDto tradeDto = convertToDto(trade);
             webSocketPublisher.sendTradeUpdate(tradeDto);
+            checkForSL(trade);
         }
     }
 
@@ -300,7 +329,7 @@ public class NiftyStrategyService implements TickListener {
                 trade.getExitTimestamp(),
                 legDtos,
                 trade.isClosed(),
-                calculatePnl(trade)
+                calculateTradePnl(trade)
         );
     }
 }

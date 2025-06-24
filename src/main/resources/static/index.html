@@ -120,7 +120,16 @@
                 <option value="SENSEX">SENSEX</option>
             </select>
         </label>
-
+        <div style="margin-top: 10px;">
+            <label>Trade SL ₹ (optional):</label><br>
+            <input type="number" id="tradeSL" placeholder="Overall trade SL in ₹" style="width: 100%;" />
+        </div>
+        <div style="margin-top: 10px;">
+            <label>
+                <input type="checkbox" id="intradayCheckbox" />
+                Is Intraday Trade
+            </label>
+        </div>
         <div id="legsContainer"></div>
         <button onclick="addLeg()">+ Add Leg</button>
         <button onclick="submitTrade(true)">Submit Real Trade</button>
@@ -199,6 +208,7 @@
           <option value="SELL">SELL</option>
         </select>
         <input type="number" class="spotPriceInput" placeholder="Spot Price" style="width: 100px;" />
+        <input type="number" class="slInput" placeholder="SL ₹ (optional)" style="width: 100px;" />
         <div>
           <button type="button" onclick="adjustQty(this, -1)">-</button>
           <input type="number" class="qtyInput" value="${lotSize}" readonly style="width: 60px; text-align: center;" />
@@ -226,13 +236,27 @@
         const position = row.querySelector('.positionType').value;
         const spotPrice = parseInt(row.querySelector('.spotPriceInput').value);
         const quantity = parseInt(row.querySelector('.qtyInput').value);
+        const sl = row.querySelector('.slInput').value.trim(); // optional
 
         if (isNaN(spotPrice)) {
           alert("Please enter spot price for all legs.");
           return;
         }
 
-        legs.push({ expiryType, type, position, spotPrice, quantity });
+        const leg = {
+          expiryType,
+          type,
+          position,
+          spotPrice,
+          quantity
+        };
+        if (sl !== "") {
+          const slValue = parseFloat(sl);
+          if (!isNaN(slValue) && slValue > 0) {
+            leg.stopLossRupees = slValue;
+          }
+        }
+        legs.push(leg);
       });
 
       if (legs.length === 0) {
@@ -241,11 +265,22 @@
       }
 
       const index = document.getElementById('indexSelect').value;
+      const isIntraday = document.getElementById('intradayCheckbox').checked;
+      const tradeSlValue = document.getElementById('tradeSL').value.trim();
+      let tradeStopLossRupees = null;
+      if (tradeSlValue !== "") {
+        const value = parseFloat(tradeSlValue);
+        if (!isNaN(value) && value > 0) {
+          tradeStopLossRupees = value;
+        }
+      }
 
       const requestPayload = {
         index: index,
         legs: legs,
-        real: isReal
+        real: isReal,
+        intraday: isIntraday,
+        stopLossRupees: tradeStopLossRupees
       };
       console.log(requestPayload);
 
