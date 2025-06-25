@@ -14,12 +14,11 @@ import java.util.List;
 public class TradeEntity {
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
-    private Long tradeId;
+    private Integer tradeId;
     private String entryTimestamp;
     private String exitTimestamp;
-    private boolean closed = false;
-    private double pnl = 0;
-    private boolean intraday;
+    private Double pnl = 0.0;
+    private Boolean intraday;
     private Double stopLossRupees;
 
     @OneToMany(mappedBy = "trade", cascade = CascadeType.ALL, orphanRemoval = true, fetch = FetchType.EAGER)

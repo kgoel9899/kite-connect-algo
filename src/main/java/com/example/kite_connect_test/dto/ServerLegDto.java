@@ -9,10 +9,9 @@ import lombok.*;
 @AllArgsConstructor
 public class ServerLegDto {
     public String symbol;
-    public double entryPrice;
+    public Double entryPrice;
     public Double exitPrice;
-    public int qty;
+    public Integer qty;
     public String buysell;
-    public boolean closed;
     public Long insToken;
 }

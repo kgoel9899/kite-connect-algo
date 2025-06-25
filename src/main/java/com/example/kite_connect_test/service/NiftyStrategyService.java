@@ -35,7 +35,7 @@ public class NiftyStrategyService implements TickListener {
 
     private final KiteConnect kiteConnect;
     private final TickerManager tickerManager;
-    private final Map<Long, TradeEntity> activeTrades = new ConcurrentHashMap<>();
+    private final Map<Integer, TradeEntity> activeTrades = new ConcurrentHashMap<>();
     private final Map<Long, String> tokenToSymbol = new HashMap<>();
     private final List<Instrument> allInstruments = new ArrayList<>();
 
@@ -158,7 +158,7 @@ public class NiftyStrategyService implements TickListener {
     @Transactional
     public void squareOff() {
         for (TradeEntity trade : activeTrades.values()) {
-            if(!trade.isIntraday()) continue;
+            if(!trade.getIntraday()) continue;
             exitTrade(trade);
         }
     }
@@ -219,7 +219,7 @@ public class NiftyStrategyService implements TickListener {
     }
 
     private void exitTrade(TradeEntity trade) {
-        if(trade.isClosed()) return;
+        if(trade.getExitTimestamp() != null) return;
         List<LegEntity> tradeLegs = trade.getLegs();
         for (int i=0;i<tradeLegs.size();i++) {
             exitLeg(trade.getTradeId(), i);
@@ -227,24 +227,22 @@ public class NiftyStrategyService implements TickListener {
     }
 
     @Transactional
-    public void exitLeg(long tradeId, int legIndex) {
+    public void exitLeg(int tradeId, int legIndex) {
         TradeEntity trade = activeTrades.get(tradeId);
         List<LegEntity> legs = trade.getLegs();
 //        if (legIndex < 0 || legIndex >= legs.size()) throw new Exception("Leg data is wrong.");
         LegEntity leg = legs.get(legIndex);
-        if(leg.isClosed()) return;
+        if(leg.getExitPrice() != null) return;
         leg.setExitPrice(getOptionLTP(leg.getInsToken()));
-        leg.setClosed(true);
         trade.setPnl(trade.getPnl() + calculateLegPnl(leg));
         boolean open = false;
         for (LegEntity currLeg : legs) {
-            if (!currLeg.isClosed()) {
+            if (currLeg.getExitPrice() == null) {
                 open = true;
                 break;
             }
         }
         if (!open) {
-            trade.setClosed(true);
             trade.setExitTimestamp(StrategyUtil.getTimestamp());
         }
         tickerManager.unsubscribeToken(leg.getInsToken());
@@ -257,7 +255,7 @@ public class NiftyStrategyService implements TickListener {
     }
 
     private double getLegDiff(LegEntity leg) {
-        double ltp = leg.isClosed() ? leg.getExitPrice() : getOptionLTP(leg.getInsToken());
+        double ltp = leg.getExitPrice() != null ? leg.getExitPrice() : getOptionLTP(leg.getInsToken());
         return leg.getBuysell().equals("SELL") ? leg.getEntryPrice() - ltp : ltp - leg.getEntryPrice();
     }
 
@@ -281,7 +279,7 @@ public class NiftyStrategyService implements TickListener {
             LegEntity leg = tradeLegs.get(i);
             double diff = getLegDiff(leg);
             totalDiff += diff;
-            if(leg.isClosed()) continue;
+            if(leg.getExitPrice() != null) continue;
             if(leg.getStopLossRupees() == null) continue;
             if(diff <= -leg.getStopLossRupees()) {
                 exitLeg(trade.getTradeId(), i);
@@ -305,7 +303,7 @@ public class NiftyStrategyService implements TickListener {
         List<TradeEntity> trades = tradeRepository.findAll();
         activeTrades.clear();
         for (TradeEntity trade : trades) {
-            if (!trade.isClosed()) {
+            if (trade.getExitTimestamp() == null) {
                 activeTrades.put(trade.getTradeId(), trade);
             }
         }
@@ -319,7 +317,6 @@ public class NiftyStrategyService implements TickListener {
                 leg.getExitPrice(),
                 leg.getQty(),
                 leg.getBuysell(),
-                leg.isClosed(),
                 leg.getInsToken()
         )).collect(Collectors.toList());
 
@@ -328,7 +325,6 @@ public class NiftyStrategyService implements TickListener {
                 trade.getEntryTimestamp(),
                 trade.getExitTimestamp(),
                 legDtos,
-                trade.isClosed(),
                 calculateTradePnl(trade)
         );
     }

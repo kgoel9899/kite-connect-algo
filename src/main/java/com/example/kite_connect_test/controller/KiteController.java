@@ -50,7 +50,7 @@ public class KiteController {
 
     @PostMapping("/exit-leg")
     public ResponseEntity<String> exitLeg(
-            @RequestParam long tradeId,
+            @RequestParam int tradeId,
             @RequestParam int legIndex) throws Exception {
         strategyService.exitLeg(tradeId, legIndex);
         return ResponseEntity.ok("Exited leg " + legIndex + " of " + tradeId);

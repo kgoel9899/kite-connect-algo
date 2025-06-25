@@ -11,15 +11,14 @@ import lombok.Setter;
 public class LegEntity {
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
-    private Long id;
+    private Integer id;
 
     private long insToken;
     private String symbol;
-    private double entryPrice;
+    private Double entryPrice;
     private Double exitPrice;
-    private int qty;
+    private Integer qty;
     private String buysell;
-    private boolean closed = false;
     private Double stopLossRupees;
 
     @ManyToOne(fetch = FetchType.LAZY)

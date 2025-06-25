@@ -10,10 +10,9 @@ import java.util.List;
 @NoArgsConstructor
 @AllArgsConstructor
 public class ServerTradeDto {
-    public Long tradeId;
+    public Integer tradeId;
     public String entryTimestamp;
     public String exitTimestamp;
     public List<ServerLegDto> legs;
-    public Boolean closed;
     public Double pnl;
 }
