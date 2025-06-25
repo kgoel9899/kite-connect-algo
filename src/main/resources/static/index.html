@@ -88,7 +88,18 @@
           text-align: right;
           padding-right: 10px;
         }
+        .refresh-icon {
+          margin-left: 8px;
+          cursor: pointer;
+          font-size: 16px;
+          color: #007bff;
+          user-select: none;
+          transition: transform 0.2s;
+        }
 
+        .refresh-icon:hover {
+          transform: rotate(20deg);
+        }
 
     </style>
 </head>
@@ -358,6 +369,7 @@
         <td class="leg-cell">${legsHtml}</td>
         <td class="pnl-cell" style="font-weight: bold; color: ${trade.pnl > 0 ? 'green' : trade.pnl < 0 ? 'red' : 'black'}">
           ₹ ${trade.pnl?.toFixed(2) ?? '0.00'}
+          <span class="refresh-icon" onclick="refreshTrade('${trade.tradeId}')" title="Refresh PnL">🔄</span>
         </td>
       `;
 
@@ -369,6 +381,18 @@
         row.innerHTML = newRowContent;
         document.querySelector("#tradeLog tbody").prepend(row);
       }
+    }
+
+    function refreshTrade(tradeId) {
+      fetch(`/api/strategy/trade/${tradeId}`)
+        .then(res => res.json())
+        .then(trade => {
+          updateTradeTable(trade);
+        })
+        .catch(err => {
+          console.error("Failed to refresh trade:", err);
+          alert("Could not refresh trade");
+        });
     }
 
     function closeLeg(tradeId, legIndex) {

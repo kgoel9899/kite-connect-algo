@@ -8,6 +8,7 @@ import com.zerodhatech.kiteconnect.KiteConnect;
 import com.zerodhatech.kiteconnect.kitehttp.exceptions.KiteException;
 import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.ResponseEntity;
 import org.springframework.messaging.handler.annotation.MessageMapping;
 import org.springframework.web.bind.annotation.*;
@@ -77,4 +78,11 @@ public class KiteController {
             e.printStackTrace();
         }
     }
+
+    @GetMapping("/trade/{tradeId}")
+    public ResponseEntity<ServerTradeDto> getTradePnl(@PathVariable int tradeId) {
+        ServerTradeDto trade = strategyService.getUpdatedTrade(tradeId);
+        return ResponseEntity.ok(trade);
+    }
+
 }

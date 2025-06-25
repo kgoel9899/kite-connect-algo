@@ -31,6 +31,8 @@ public class NiftyStrategyService implements TickListener {
 
     @Value("${kite.api.secret}")
     private String apiSecret;
+    @Value("${spring.profiles.active:dev}")
+    private String activeProfile;
     private String accessToken;
 
     private final KiteConnect kiteConnect;
@@ -293,8 +295,10 @@ public class NiftyStrategyService implements TickListener {
     @Override
     public void onLtpUpdate() {
         for (TradeEntity trade : activeTrades.values()) {
-            ServerTradeDto tradeDto = convertToDto(trade);
-            webSocketPublisher.sendTradeUpdate(tradeDto);
+            if(StrategyUtil.isDevEnv(activeProfile)) {
+                ServerTradeDto tradeDto = convertToDto(trade);
+                webSocketPublisher.sendTradeUpdate(tradeDto);
+            }
             checkForSL(trade);
         }
     }
@@ -327,5 +331,14 @@ public class NiftyStrategyService implements TickListener {
                 legDtos,
                 calculateTradePnl(trade)
         );
+    }
+
+    public ServerTradeDto getUpdatedTrade(int tradeId) {
+        Optional<TradeEntity> trade = tradeRepository.findById(tradeId);
+        if(trade.isPresent()) {
+            return convertToDto(trade.get());
+        } else {
+            throw new RuntimeException("No trade present with tradeId = " + tradeId);
+        }
     }
 }

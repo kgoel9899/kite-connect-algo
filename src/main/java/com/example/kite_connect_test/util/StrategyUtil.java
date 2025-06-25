@@ -9,4 +9,7 @@ public class StrategyUtil {
         return ZonedDateTime.now(ZoneId.of("Asia/Kolkata"))
                 .format(DateTimeFormatter.ISO_LOCAL_DATE_TIME);
     }
+    public static boolean isDevEnv(String activeProfile) {
+        return activeProfile.equals("dev");
+    }
 }
