@@ -24,6 +24,7 @@ import org.springframework.stereotype.Service;
 import java.io.IOException;
 import java.util.*;
 import java.util.concurrent.*;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.stream.Collectors;
 
 @Service
@@ -40,6 +41,8 @@ public class NiftyStrategyService implements TickListener {
     private final Map<Integer, TradeEntity> activeTrades = new ConcurrentHashMap<>();
     private final Map<Long, String> tokenToSymbol = new HashMap<>();
     private final List<Instrument> allInstruments = new ArrayList<>();
+    private final AtomicBoolean isLtpUpdating = new AtomicBoolean(false);
+
 
     @Autowired
     private TradeRepository tradeRepository;
@@ -84,11 +87,21 @@ public class NiftyStrategyService implements TickListener {
     }
 
     @Transactional
+    private void saveTrade(TradeEntity trade) {
+        TradeEntity savedTrade = tradeRepository.save(trade);
+        ServerTradeDto serverTradeDto = convertToDto(savedTrade);
+        webSocketPublisher.sendTradeUpdate(serverTradeDto);
+        getAllTrades();
+    }
+
+    @Transactional
     public void executeCustomStrategy(ClientTradeDto request) {
         TradeEntity trade = new TradeEntity();
         trade.setEntryTimestamp(StrategyUtil.getTimestamp());
         trade.setIntraday(request.isIntraday());
-        trade.setStopLossRupees(request.getStopLossRupees());
+        if(request.getStopLossRupees() != null) trade.setStopLossRupees(-request.getStopLossRupees());
+        trade.setTrailProfitRupees(request.getTrailProfitRupees());
+        trade.setTrailSlRupees(request.getTrailSlRupees());
         for (ClientLegDto legDto : request.getLegs()) {
             String expiry = legDto.getExpiryType();
             Instrument instrument = getInstrument(request.getIndex(), legDto.getSpotPrice(), legDto.getType(), expiry);
@@ -100,21 +113,18 @@ public class NiftyStrategyService implements TickListener {
             leg.setEntryPrice(entryPrice);
             leg.setQty(legDto.getQuantity());
             leg.setBuysell(legDto.getPosition());
-            leg.setStopLossRupees(legDto.getStopLossRupees());
+            if(legDto.getStopLossRupees() != null) leg.setStopLossRupees(-legDto.getStopLossRupees());
             trade.addLeg(leg);
         }
         if(!request.isReal()) {
-            TradeEntity savedTrade = tradeRepository.save(trade);
-            ServerTradeDto serverTradeDto = convertToDto(savedTrade);
-            webSocketPublisher.sendTradeUpdate(serverTradeDto);
-            getAllTrades();
+            saveTrade(trade);
         } else {
             System.out.println("Requested real trade");
         }
     }
 
     // Sample scheduled entry: at 9:30AM on weekdays, start a new trade.
-    @Scheduled(cron = "0 30 9 * * MON-FRI")
+    @Scheduled(cron = "0 30 9 * * MON-FRI", zone = "Asia/Kolkata")
     @Transactional
     public void executeStrategy() {
         try {
@@ -123,6 +133,8 @@ public class NiftyStrategyService implements TickListener {
             TradeEntity trade = new TradeEntity();
             trade.setEntryTimestamp(StrategyUtil.getTimestamp());
             trade.setIntraday(true);
+            trade.setTrailProfitRupees(2200.0);
+            trade.setTrailSlRupees(500.0);
             Instrument ce = getInstrument("NIFTY", atmStrike, "CE", "Weekly");
             long cetoken = ce.instrument_token;
             Instrument pe = getInstrument("NIFTY", atmStrike, "PE", "Weekly");
@@ -145,10 +157,7 @@ public class NiftyStrategyService implements TickListener {
             peLeg.setBuysell("SELL");
             trade.addLeg(peLeg);
 
-            TradeEntity savedTrade = tradeRepository.save(trade);
-            ServerTradeDto dto = convertToDto(savedTrade);
-            webSocketPublisher.sendTradeUpdate(dto);
-            getAllTrades();
+            saveTrade(trade);
         } catch (Exception | KiteException e) {
             System.out.println(e.getMessage());
             throw new RuntimeException("Unable to sell atm straddle.");
@@ -156,7 +165,7 @@ public class NiftyStrategyService implements TickListener {
     }
 
     // Sample scheduled exit: at 3:15PM on weekdays, square off all active intraday trades.
-    @Scheduled(cron = "0 15 15 * * MON-FRI")
+    @Scheduled(cron = "0 15 15 * * MON-FRI", zone = "Asia/Kolkata")
     @Transactional
     public void squareOff() {
         for (TradeEntity trade : activeTrades.values()) {
@@ -248,12 +257,7 @@ public class NiftyStrategyService implements TickListener {
             trade.setExitTimestamp(StrategyUtil.getTimestamp());
         }
         tickerManager.unsubscribeToken(leg.getInsToken());
-        TradeEntity savedTrade = tradeRepository.save(trade);
-
-        ServerTradeDto dto = convertToDto(savedTrade);
-        webSocketPublisher.sendTradeUpdate(dto);
-
-        getAllTrades();
+        saveTrade(trade);
     }
 
     private double getLegDiff(LegEntity leg) {
@@ -274,32 +278,72 @@ public class NiftyStrategyService implements TickListener {
         return total;
     }
 
-    private void checkForSL(TradeEntity trade) {
+    private void checkForSLAndTrail(TradeEntity trade) {
         List<LegEntity> tradeLegs = trade.getLegs();
-        double totalDiff = 0;
-        for(int i=0;i<tradeLegs.size();i++) {
-            LegEntity leg = tradeLegs.get(i);
-            double diff = getLegDiff(leg);
-            totalDiff += diff;
-            if(leg.getExitPrice() != null) continue;
-            if(leg.getStopLossRupees() == null) continue;
-            if(diff <= -leg.getStopLossRupees()) {
-                exitLeg(trade.getTradeId(), i);
+        boolean saveTrade = false;
+        if(trade.getTrailProfitRupees() != null) {
+            // trail sl
+            double pnl = calculateTradePnl(trade);
+            int times = (int) (pnl / trade.getTrailProfitRupees());
+            double newSl = trade.getTrailSlRupees() * times;
+            if((trade.getStopLossRupees() != null && trade.getStopLossRupees() < newSl) ||
+                    (trade.getStopLossRupees() == null && times > 0)) {
+                // update trade
+                System.out.println("trail sl updated for trade = " + trade.getTradeId() + " to " + newSl);
+                trade.setStopLossRupees(newSl);
+                saveTrade = true;
             }
         }
-        if(trade.getStopLossRupees() != null && totalDiff <= -trade.getStopLossRupees()) {
+        double totalPnl = 0;
+        for(int i=0;i<tradeLegs.size();i++) {
+            LegEntity leg = tradeLegs.get(i);
+            double legPnl = calculateLegPnl(leg);
+            totalPnl += legPnl;
+            if(leg.getExitPrice() != null) continue;
+            if(leg.getStopLossRupees() == null) continue;
+            if(legPnl <= leg.getStopLossRupees()) {
+                exitLeg(trade.getTradeId(), i);
+                saveTrade = false; // trailing thing would also get set here
+            }
+        }
+        if(trade.getStopLossRupees() != null && totalPnl <= trade.getStopLossRupees()) {
             exitTrade(trade);
+            saveTrade = false; // trailing thing would also get set here
+        }
+        if(saveTrade) {
+            // only trailing took place
+            saveTrade(trade);
         }
     }
 
     @Override
     public void onLtpUpdate() {
-        for (TradeEntity trade : activeTrades.values()) {
-//            if(StrategyUtil.isDevEnv(activeProfile)) {
-                ServerTradeDto tradeDto = convertToDto(trade);
-                webSocketPublisher.sendTradeUpdate(tradeDto);
-//            }
-            checkForSL(trade);
+        if(activeTrades.isEmpty()) {
+            return;
+        }
+        if (!isLtpUpdating.compareAndSet(false, true)) {
+            System.out.println("ltp is already updating, skipping");
+            return;
+        }
+        // Run thread pool logic for trades
+        try {
+            List<TradeEntity> trades = new ArrayList<>(activeTrades.values());
+            ExecutorService executor = Executors.newFixedThreadPool(Math.min(trades.size(), 10));
+            for (TradeEntity trade : trades) {
+                executor.submit(() -> {
+//                    if(StrategyUtil.isDevEnv(activeProfile)) {
+                        ServerTradeDto dto = convertToDto(trade);
+                        webSocketPublisher.sendTradeUpdate(dto);
+//                    }
+                    checkForSLAndTrail(trade);
+                });
+            }
+            executor.shutdown();
+            executor.awaitTermination(30, TimeUnit.SECONDS);
+        } catch (Exception ex) {
+            System.out.println("onLtpUpdate failed - " + ex.getMessage());
+        } finally {
+            isLtpUpdating.set(false);
         }
     }
 

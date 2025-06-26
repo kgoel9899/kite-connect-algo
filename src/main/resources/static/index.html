@@ -136,6 +136,14 @@
             <input type="number" id="tradeSL" placeholder="Overall trade SL in ₹" style="width: 100%;" />
         </div>
         <div style="margin-top: 10px;">
+            <label>On every increase of ₹ (optional):</label><br>
+            <input type="number" id="tradeTrailProfit" placeholder="On every increase of ₹" style="width: 100%;" />
+        </div>
+        <div style="margin-top: 10px;">
+            <label>Trail SL to ₹ (optional):</label><br>
+            <input type="number" id="tradeTrailSl" placeholder="Trail SL to ₹" style="width: 100%;" />
+        </div>
+        <div style="margin-top: 10px;">
             <label>
                 <input type="checkbox" id="intradayCheckbox" />
                 Is Intraday Trade
@@ -286,12 +294,32 @@
         }
       }
 
+      const tradeTrailProfitValue = document.getElementById('tradeTrailProfit').value.trim();
+      let tradeTrailProfitRupees = null;
+      if (tradeTrailProfitValue !== "") {
+        const value = parseFloat(tradeTrailProfitValue);
+        if (!isNaN(value) && value > 0) {
+          tradeTrailProfitRupees = value;
+        }
+      }
+
+      const tradeTrailSlValue = document.getElementById('tradeTrailSl').value.trim();
+      let tradeTrailSlRupees = null;
+      if (tradeTrailSlValue !== "") {
+        const value = parseFloat(tradeTrailSlValue);
+        if (!isNaN(value) && value > 0) {
+          tradeTrailSlRupees = value;
+        }
+      }
+
       const requestPayload = {
         index: index,
         legs: legs,
         real: isReal,
         intraday: isIntraday,
-        stopLossRupees: tradeStopLossRupees
+        stopLossRupees: tradeStopLossRupees,
+        trailProfitRupees: tradeTrailProfitRupees,
+        trailSlRupees: tradeTrailSlRupees
       };
       console.log(requestPayload);
 

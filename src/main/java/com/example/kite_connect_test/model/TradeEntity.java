@@ -20,6 +20,8 @@ public class TradeEntity {
     private Double pnl = 0.0;
     private Boolean intraday;
     private Double stopLossRupees;
+    private Double trailProfitRupees;
+    private Double trailSlRupees;
 
     @OneToMany(mappedBy = "trade", cascade = CascadeType.ALL, orphanRemoval = true, fetch = FetchType.EAGER)
     private List<LegEntity> legs = new ArrayList<>();
