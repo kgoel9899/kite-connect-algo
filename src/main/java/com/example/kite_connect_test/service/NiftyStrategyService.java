@@ -287,7 +287,7 @@ public class NiftyStrategyService implements TickListener {
                 exitLeg(trade.getTradeId(), i);
             }
         }
-        if(totalDiff <= -trade.getStopLossRupees()) {
+        if(trade.getStopLossRupees() != null && totalDiff <= -trade.getStopLossRupees()) {
             exitTrade(trade);
         }
     }
@@ -295,17 +295,17 @@ public class NiftyStrategyService implements TickListener {
     @Override
     public void onLtpUpdate() {
         for (TradeEntity trade : activeTrades.values()) {
-            if(StrategyUtil.isDevEnv(activeProfile)) {
+//            if(StrategyUtil.isDevEnv(activeProfile)) {
                 ServerTradeDto tradeDto = convertToDto(trade);
                 webSocketPublisher.sendTradeUpdate(tradeDto);
-            }
+//            }
             checkForSL(trade);
         }
     }
 
     public List<ServerTradeDto> getAllTrades() {
-        List<TradeEntity> trades = tradeRepository.findAll();
         activeTrades.clear();
+        List<TradeEntity> trades = tradeRepository.findAll();
         for (TradeEntity trade : trades) {
             if (trade.getExitTimestamp() == null) {
                 activeTrades.put(trade.getTradeId(), trade);
