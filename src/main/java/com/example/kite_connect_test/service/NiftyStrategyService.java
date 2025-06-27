@@ -286,8 +286,20 @@ public class NiftyStrategyService implements TickListener {
             double pnl = calculateTradePnl(trade);
             int times = (int) (pnl / trade.getTrailProfitRupees());
             double newSl = trade.getTrailSlRupees() * times;
-            if((trade.getStopLossRupees() != null && trade.getStopLossRupees() < newSl) ||
-                    (trade.getStopLossRupees() == null && times > 0)) {
+            boolean updateSl = false;
+            if(trade.getStopLossRupees() == null && times > 0) {
+                updateSl = true;
+            }
+            if(trade.getStopLossRupees() != null) {
+                if(trade.getStopLossRupees() < 0) {
+                    if (times > 0) {
+                        updateSl = true;
+                    }
+                } else if(trade.getStopLossRupees() < newSl) {
+                    updateSl = true;
+                }
+            }
+            if(updateSl) {
                 // update trade
                 System.out.println("trail sl updated for trade = " + trade.getTradeId() + " to " + newSl);
                 trade.setStopLossRupees(newSl);
