@@ -8,7 +8,7 @@ import com.zerodhatech.kiteconnect.KiteConnect;
 import com.zerodhatech.kiteconnect.kitehttp.exceptions.KiteException;
 import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.beans.factory.annotation.Value;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.messaging.handler.annotation.MessageMapping;
 import org.springframework.web.bind.annotation.*;
@@ -45,16 +45,25 @@ public class KiteController {
 
     @PostMapping("/execute")
     public ResponseEntity<String> executeCustomStrategy(@RequestBody ClientTradeDto request) {
-        strategyService.executeCustomStrategy(request);
-        return ResponseEntity.ok("Trade executed successfully.");
+        if(strategyService.executeCustomStrategy(request)) {
+            return ResponseEntity.status(HttpStatus.CREATED)
+                    .body("Trade executed successfully.");
+        } else {
+            return ResponseEntity.status(HttpStatus.BAD_REQUEST)
+                    .body("Unable to execute the trade");
+        }
     }
 
     @PostMapping("/exit-leg")
     public ResponseEntity<String> exitLeg(
             @RequestParam int tradeId,
             @RequestParam int legIndex) throws Exception {
-        strategyService.exitLeg(tradeId, legIndex);
-        return ResponseEntity.ok("Exited leg " + legIndex + " of " + tradeId);
+        if(strategyService.exitLeg(tradeId, legIndex)) {
+            return ResponseEntity.ok("Exited leg " + legIndex + " of " + tradeId);
+        } else {
+            return ResponseEntity.status(HttpStatus.BAD_REQUEST)
+                    .body("Unable to exit the leg");
+        }
     }
 
     @MessageMapping("/client-ready")
@@ -68,14 +77,38 @@ public class KiteController {
     }
 
     @PostMapping("/set-token")
-    public void setToken(@RequestBody Map<String, String> body, HttpServletResponse response) {
+    public ResponseEntity<?> setToken(@RequestBody Map<String, String> body, HttpServletResponse response) {
+        String token = body.get("requestToken");
+        try {
+            if(strategyService.setAccessToken(token)) {
+                authenticated = true;
+                return ResponseEntity.ok(Map.of("redirect", "/index.html"));
+            } else {
+                return ResponseEntity.status(HttpStatus.UNAUTHORIZED)
+                        .body("Invalid token or failed to initialize.");
+            }
+        } catch (Exception e) {
+            e.printStackTrace();
+            return ResponseEntity.status(HttpStatus.BAD_REQUEST)
+                    .body("Server error");
+        }
+    }
+
+    @PostMapping("/set-access-token")
+    public ResponseEntity<?> setAccessToken(@RequestBody Map<String, String> body, HttpServletResponse response) {
         String token = body.get("accessToken");
         try {
-            strategyService.setManualAccessToken(token);
-            authenticated = true;
-            response.sendRedirect("/index.html");
-        } catch (Exception | KiteException e) {
+            if(strategyService.setManualAccessToken(token)) {
+                authenticated = true;
+                return ResponseEntity.ok(Map.of("redirect", "/index.html"));
+            } else {
+                return ResponseEntity.status(HttpStatus.UNAUTHORIZED)
+                        .body("Invalid token or failed to initialize.");
+            }
+        } catch (Exception e) {
             e.printStackTrace();
+            return ResponseEntity.status(HttpStatus.BAD_REQUEST)
+                    .body("Server error");
         }
     }
 

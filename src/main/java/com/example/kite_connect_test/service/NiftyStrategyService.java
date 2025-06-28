@@ -50,7 +50,7 @@ public class NiftyStrategyService implements TickListener {
     private TradeWebSocketPublisher webSocketPublisher;
 
     @Autowired
-    public NiftyStrategyService(KiteConnect kiteConnect, TickerManager tickerManager) throws KiteException, Exception {
+    public NiftyStrategyService(KiteConnect kiteConnect, TickerManager tickerManager) {
         this.kiteConnect = kiteConnect;
         this.tickerManager = tickerManager;
         tickerManager.addListener(this);
@@ -67,23 +67,36 @@ public class NiftyStrategyService implements TickListener {
                 tokenToSymbol.put(inst.getInstrument_token(), inst.exchange + ":" + inst.tradingsymbol);
             }
         } catch (IOException | KiteException e) {
-            System.out.println(e.getMessage());
-            throw new RuntimeException("Unable to add instruments.");
+            allInstruments.clear();
         }
     }
 
-    public void setAccessToken(String requestToken) throws Exception, KiteException {
-        User user = kiteConnect.generateSession(requestToken, apiSecret);
-        this.accessToken = user.accessToken;
-        kiteConnect.setAccessToken(accessToken);
-        tickerManager.init(kiteConnect);
-        System.out.println("Access Token = " + kiteConnect.getAccessToken());
+    public boolean setAccessToken(String requestToken) {
+        try {
+            User user = kiteConnect.generateSession(requestToken, apiSecret);
+            this.accessToken = user.accessToken;
+            kiteConnect.setAccessToken(accessToken);
+            kiteConnect.getProfile();
+            tickerManager.init(kiteConnect);
+            if (StrategyUtil.isDevEnv(activeProfile)) {
+                System.out.println("Access Token = " + kiteConnect.getAccessToken());
+            }
+            return true;
+        } catch (Exception | KiteException e) {
+            return false;
+        }
     }
 
-    public void setManualAccessToken(String token) throws KiteException {
+    public boolean setManualAccessToken(String token) {
         this.accessToken = token;
         kiteConnect.setAccessToken(accessToken);
-        tickerManager.init(kiteConnect);
+        try {
+            kiteConnect.getProfile();
+            tickerManager.init(kiteConnect);
+            return true;
+        } catch (Exception | KiteException e) {
+            return false;
+        }
     }
 
     @Transactional
@@ -95,7 +108,13 @@ public class NiftyStrategyService implements TickListener {
     }
 
     @Transactional
-    public void executeCustomStrategy(ClientTradeDto request) {
+    public boolean executeCustomStrategy(ClientTradeDto request) {
+        // hack to ensure kite and ticker are connected
+        try {
+            kiteConnect.getProfile();
+        } catch (Exception | KiteException e) {
+            return false;
+        }
         TradeEntity trade = new TradeEntity();
         trade.setEntryTimestamp(StrategyUtil.getTimestamp());
         trade.setIntraday(request.isIntraday());
@@ -105,6 +124,9 @@ public class NiftyStrategyService implements TickListener {
         for (ClientLegDto legDto : request.getLegs()) {
             String expiry = legDto.getExpiryType();
             Instrument instrument = getInstrument(request.getIndex(), legDto.getSpotPrice(), legDto.getType(), expiry);
+            if(instrument == null) {
+                return false;
+            }
             long token = instrument.instrument_token;
             double entryPrice = getOptionLTP(token);
             LegEntity leg = new LegEntity();
@@ -121,6 +143,7 @@ public class NiftyStrategyService implements TickListener {
         } else {
             System.out.println("Requested real trade");
         }
+        return true;
     }
 
     // Sample scheduled entry: at 9:30AM on weekdays, start a new trade.
@@ -128,6 +151,7 @@ public class NiftyStrategyService implements TickListener {
     @Transactional
     public void executeStrategy() {
         try {
+            kiteConnect.getProfile();
             double niftySpot = getNiftySpotPrice();
             int atmStrike = (int) (Math.round(niftySpot / 50) * 50);
             TradeEntity trade = new TradeEntity();
@@ -136,8 +160,10 @@ public class NiftyStrategyService implements TickListener {
             trade.setTrailProfitRupees(2200.0);
             trade.setTrailSlRupees(500.0);
             Instrument ce = getInstrument("NIFTY", atmStrike, "CE", "Weekly");
+            if(ce == null) throw new Exception();
             long cetoken = ce.instrument_token;
             Instrument pe = getInstrument("NIFTY", atmStrike, "PE", "Weekly");
+            if(pe == null) throw new Exception();
             long petoken = pe.instrument_token;
             double ceLtp = getOptionLTP(cetoken);
             LegEntity ceLeg = new LegEntity();
@@ -159,8 +185,7 @@ public class NiftyStrategyService implements TickListener {
 
             saveTrade(trade);
         } catch (Exception | KiteException e) {
-            System.out.println(e.getMessage());
-            throw new RuntimeException("Unable to sell atm straddle.");
+            System.out.println("Unable to sell atm straddle");
         }
     }
 
@@ -192,7 +217,6 @@ public class NiftyStrategyService implements TickListener {
                     Thread.currentThread().interrupt();
                 }
             }
-            //        throw new IllegalStateException("LTP not available after retries for token: " + token);
             String instrumentKey = tokenToSymbol.get(token);
             return kiteConnect.getLTP(new String[]{instrumentKey})
                     .get(instrumentKey).lastPrice;
@@ -238,12 +262,11 @@ public class NiftyStrategyService implements TickListener {
     }
 
     @Transactional
-    public void exitLeg(int tradeId, int legIndex) {
+    public boolean exitLeg(int tradeId, int legIndex) {
         TradeEntity trade = activeTrades.get(tradeId);
         List<LegEntity> legs = trade.getLegs();
-//        if (legIndex < 0 || legIndex >= legs.size()) throw new Exception("Leg data is wrong.");
         LegEntity leg = legs.get(legIndex);
-        if(leg.getExitPrice() != null) return;
+        if(leg.getExitPrice() != null) return false;
         leg.setExitPrice(getOptionLTP(leg.getInsToken()));
         trade.setPnl(trade.getPnl() + calculateLegPnl(leg));
         boolean open = false;
@@ -258,6 +281,7 @@ public class NiftyStrategyService implements TickListener {
         }
         tickerManager.unsubscribeToken(leg.getInsToken());
         saveTrade(trade);
+        return true;
     }
 
     private double getLegDiff(LegEntity leg) {

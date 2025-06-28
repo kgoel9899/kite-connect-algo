@@ -112,8 +112,11 @@
         <div id="authStatus">Not authenticated</div>
         <button onclick="login()">Login to Kite</button>
         <hr>
+        <label>Manually Set Request Token:</label><br>
+        <input type="text" id="manualToken" placeholder="Paste request token here" style="width: 100%;" />
+        <button onclick="setRequestToken()">Set Token</button><br>
         <label>Manually Set Access Token:</label><br>
-        <input type="text" id="manualToken" placeholder="Paste access token here" style="width: 100%;" />
+        <input type="text" id="manualAccessToken" placeholder="Paste access token here" style="width: 100%;" />
         <button onclick="setAccessToken()">Set Token</button>
     </div>
 </div>
@@ -321,16 +324,20 @@
         trailProfitRupees: tradeTrailProfitRupees,
         trailSlRupees: tradeTrailSlRupees
       };
-      console.log(requestPayload);
 
       fetch('/api/strategy/execute', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(requestPayload)
       })
-        .then(response => response.text())
-        .then(msg => {
-          alert("Success: " + msg);
+        .then(response => {
+          return response.text().then(msg => {
+            if (response.ok) {
+              alert("Success: " + msg);
+            } else {
+              alert("Error: " + msg);
+            }
+          });
         })
         .catch(error => {
           console.error('Error submitting trade:', error);
@@ -452,7 +459,7 @@
       }
     }
 
-    function setAccessToken() {
+    function setRequestToken() {
       const token = document.getElementById("manualToken").value;
       if (!token) {
         alert("Please enter a token");
@@ -462,17 +469,54 @@
       fetch('/api/strategy/set-token', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ requestToken: token })
+      })
+        .then(res => {
+          if (res.ok) {
+            return res.json().then(data => {
+                document.getElementById('authStatus').textContent = 'Access token set successfully!';
+                if (stompClient && stompClient.connected) {
+                  stompClient.send("/app/client-ready", {}, {});
+                }
+                if (data.redirect) {
+                  window.location.href = data.redirect;
+                }
+              });
+          } else {
+            return res.text().then(msg => alert(`Failed to set token: ${msg}`));
+          }
+        })
+        .catch(err => {
+          console.error("Error setting token:", err);
+          alert("Error setting token");
+        });
+    }
+
+    function setAccessToken() {
+      const token = document.getElementById("manualAccessToken").value;
+      if (!token) {
+        alert("Please enter a token");
+        return;
+      }
+
+      fetch('/api/strategy/set-access-token', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ accessToken: token })
       })
         .then(res => {
           if (res.ok) {
-            document.getElementById('authStatus').textContent = 'Access token set successfully!';
-            // Manually send the STOMP client-ready message to load all the trades from the DB
-            if (stompClient && stompClient.connected) {
-              stompClient.send("/app/client-ready", {}, {});
-            }
+            return res.json().then(data => {
+                document.getElementById('authStatus').textContent = 'Access token set successfully!';
+                if (stompClient && stompClient.connected) {
+                  stompClient.send("/app/client-ready", {}, {});
+                }
+                if (data.redirect) {
+                  window.location.href = data.redirect;
+                }
+              });
           } else {
-            alert("Failed to set token");
+            return res.text().then(msg => alert(`Failed to set token: ${msg}`));
           }
         })
         .catch(err => {
