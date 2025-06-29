@@ -4,9 +4,8 @@ import com.example.kite_connect_test.dto.ClientTradeDto;
 import com.example.kite_connect_test.dto.ClientLegDto;
 import com.example.kite_connect_test.dto.ServerLegDto;
 import com.example.kite_connect_test.dto.ServerTradeDto;
-import com.example.kite_connect_test.model.LegEntity;
-import com.example.kite_connect_test.model.TradeEntity;
-import com.example.kite_connect_test.repository.TradeRepository;
+import com.example.kite_connect_test.model.LegItem;
+import com.example.kite_connect_test.model.TradeItem;
 import com.example.kite_connect_test.ticker.TickListener;
 import com.example.kite_connect_test.ticker.TickerManager;
 import com.example.kite_connect_test.util.StrategyUtil;
@@ -15,7 +14,6 @@ import com.zerodhatech.kiteconnect.KiteConnect;
 import com.zerodhatech.kiteconnect.kitehttp.exceptions.KiteException;
 import com.zerodhatech.models.Instrument;
 import com.zerodhatech.models.User;
-import jakarta.transaction.Transactional;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.scheduling.annotation.Scheduled;
@@ -38,14 +36,13 @@ public class NiftyStrategyService implements TickListener {
 
     private final KiteConnect kiteConnect;
     private final TickerManager tickerManager;
-    private final Map<Integer, TradeEntity> activeTrades = new ConcurrentHashMap<>();
+    private final Map<String, TradeItem> activeTrades = new ConcurrentHashMap<>();
     private final Map<Long, String> tokenToSymbol = new HashMap<>();
     private final List<Instrument> allInstruments = new ArrayList<>();
     private final AtomicBoolean isLtpUpdating = new AtomicBoolean(false);
 
-
     @Autowired
-    private TradeRepository tradeRepository;
+    private DynamoDbService dynamoDbService;
     @Autowired
     private TradeWebSocketPublisher webSocketPublisher;
 
@@ -99,15 +96,13 @@ public class NiftyStrategyService implements TickListener {
         }
     }
 
-    @Transactional
-    private void saveTrade(TradeEntity trade) {
-        TradeEntity savedTrade = tradeRepository.save(trade);
-        ServerTradeDto serverTradeDto = convertToDto(savedTrade);
+    private void saveTrade(TradeItem tradeItem) {
+        dynamoDbService.saveTrade(tradeItem);
+        ServerTradeDto serverTradeDto = convertToDto(tradeItem);
         webSocketPublisher.sendTradeUpdate(serverTradeDto);
-        getAllTrades();
+        activeTrades.put(tradeItem.getTradeId(), tradeItem);
     }
 
-    @Transactional
     public boolean executeCustomStrategy(ClientTradeDto request) {
         // hack to ensure kite and ticker are connected
         try {
@@ -115,12 +110,14 @@ public class NiftyStrategyService implements TickListener {
         } catch (Exception | KiteException e) {
             return false;
         }
-        TradeEntity trade = new TradeEntity();
+        TradeItem trade = new TradeItem();
+        trade.setTradeId(StrategyUtil.generateShortUuid());
         trade.setEntryTimestamp(StrategyUtil.getTimestamp());
         trade.setIntraday(request.isIntraday());
         if(request.getStopLossRupees() != null) trade.setStopLossRupees(-request.getStopLossRupees());
         trade.setTrailProfitRupees(request.getTrailProfitRupees());
         trade.setTrailSlRupees(request.getTrailSlRupees());
+        List<LegItem> legItems = new ArrayList<>();
         for (ClientLegDto legDto : request.getLegs()) {
             String expiry = legDto.getExpiryType();
             Instrument instrument = getInstrument(request.getIndex(), legDto.getSpotPrice(), legDto.getType(), expiry);
@@ -129,15 +126,16 @@ public class NiftyStrategyService implements TickListener {
             }
             long token = instrument.instrument_token;
             double entryPrice = getOptionLTP(token);
-            LegEntity leg = new LegEntity();
+            LegItem leg = new LegItem();
             leg.setInsToken(token);
             leg.setSymbol(instrument.tradingsymbol);
             leg.setEntryPrice(entryPrice);
             leg.setQty(legDto.getQuantity());
             leg.setBuysell(legDto.getPosition());
             if(legDto.getStopLossRupees() != null) leg.setStopLossRupees(-legDto.getStopLossRupees());
-            trade.addLeg(leg);
+            legItems.add(leg);
         }
+        trade.setLegs(legItems);
         if(!request.isReal()) {
             saveTrade(trade);
         } else {
@@ -148,17 +146,19 @@ public class NiftyStrategyService implements TickListener {
 
     // Sample scheduled entry: at 9:30AM on weekdays, start a new trade.
     @Scheduled(cron = "0 30 9 * * MON-FRI", zone = "Asia/Kolkata")
-    @Transactional
     public void executeStrategy() {
         try {
             kiteConnect.getProfile();
             double niftySpot = getNiftySpotPrice();
             int atmStrike = (int) (Math.round(niftySpot / 50) * 50);
-            TradeEntity trade = new TradeEntity();
+            TradeItem trade = new TradeItem();
+            trade.setTradeId(StrategyUtil.generateShortUuid());
             trade.setEntryTimestamp(StrategyUtil.getTimestamp());
             trade.setIntraday(true);
+            trade.setStopLossRupees(-2250.0);
             trade.setTrailProfitRupees(2200.0);
             trade.setTrailSlRupees(500.0);
+            List<LegItem> legs = new ArrayList<>();
             Instrument ce = getInstrument("NIFTY", atmStrike, "CE", "Weekly");
             if(ce == null) throw new Exception();
             long cetoken = ce.instrument_token;
@@ -166,23 +166,24 @@ public class NiftyStrategyService implements TickListener {
             if(pe == null) throw new Exception();
             long petoken = pe.instrument_token;
             double ceLtp = getOptionLTP(cetoken);
-            LegEntity ceLeg = new LegEntity();
+            LegItem ceLeg = new LegItem();
             ceLeg.setInsToken(cetoken);
             ceLeg.setSymbol(ce.tradingsymbol);
             ceLeg.setEntryPrice(ceLtp);
             ceLeg.setQty(75);
             ceLeg.setBuysell("SELL");
-            trade.addLeg(ceLeg);
+            legs.add(ceLeg);
 
             double peLtp = getOptionLTP(petoken);
-            LegEntity peLeg = new LegEntity();
+            LegItem peLeg = new LegItem();
             peLeg.setInsToken(petoken);
             peLeg.setSymbol(pe.tradingsymbol);
             peLeg.setEntryPrice(peLtp);
             peLeg.setQty(75);
             peLeg.setBuysell("SELL");
-            trade.addLeg(peLeg);
+            legs.add(peLeg);
 
+            trade.setLegs(legs);
             saveTrade(trade);
         } catch (Exception | KiteException e) {
             System.out.println("Unable to sell atm straddle");
@@ -191,9 +192,8 @@ public class NiftyStrategyService implements TickListener {
 
     // Sample scheduled exit: at 3:15PM on weekdays, square off all active intraday trades.
     @Scheduled(cron = "0 15 15 * * MON-FRI", zone = "Asia/Kolkata")
-    @Transactional
     public void squareOff() {
-        for (TradeEntity trade : activeTrades.values()) {
+        for (TradeItem trade : activeTrades.values()) {
             if(!trade.getIntraday()) continue;
             exitTrade(trade);
         }
@@ -253,24 +253,23 @@ public class NiftyStrategyService implements TickListener {
         return reqInst;
     }
 
-    private void exitTrade(TradeEntity trade) {
+    private void exitTrade(TradeItem trade) {
         if(trade.getExitTimestamp() != null) return;
-        List<LegEntity> tradeLegs = trade.getLegs();
+        List<LegItem> tradeLegs = trade.getLegs();
         for (int i=0;i<tradeLegs.size();i++) {
             exitLeg(trade.getTradeId(), i);
         }
     }
 
-    @Transactional
-    public boolean exitLeg(int tradeId, int legIndex) {
-        TradeEntity trade = activeTrades.get(tradeId);
-        List<LegEntity> legs = trade.getLegs();
-        LegEntity leg = legs.get(legIndex);
+    public boolean exitLeg(String tradeId, int legIndex) {
+        TradeItem trade = activeTrades.get(tradeId);
+        List<LegItem> legs = trade.getLegs();
+        LegItem leg = legs.get(legIndex);
         if(leg.getExitPrice() != null) return false;
         leg.setExitPrice(getOptionLTP(leg.getInsToken()));
         trade.setPnl(trade.getPnl() + calculateLegPnl(leg));
         boolean open = false;
-        for (LegEntity currLeg : legs) {
+        for (LegItem currLeg : legs) {
             if (currLeg.getExitPrice() == null) {
                 open = true;
                 break;
@@ -284,36 +283,33 @@ public class NiftyStrategyService implements TickListener {
         return true;
     }
 
-    private double getLegDiff(LegEntity leg) {
+    private double getLegDiff(LegItem leg) {
         double ltp = leg.getExitPrice() != null ? leg.getExitPrice() : getOptionLTP(leg.getInsToken());
         return leg.getBuysell().equals("SELL") ? leg.getEntryPrice() - ltp : ltp - leg.getEntryPrice();
     }
 
-    private Double calculateLegPnl(LegEntity leg) {
+    private Double calculateLegPnl(LegItem leg) {
         double diff = getLegDiff(leg);
         return diff * leg.getQty();
     }
 
-    private Double calculateTradePnl(TradeEntity trade) {
+    private Double calculateTradePnl(TradeItem trade) {
         double total = 0;
-        for (LegEntity leg : trade.getLegs()) {
+        for (LegItem leg : trade.getLegs()) {
             total += calculateLegPnl(leg);
         }
         return total;
     }
 
-    private void checkForSLAndTrail(TradeEntity trade) {
-        List<LegEntity> tradeLegs = trade.getLegs();
+    private void checkForSLAndTrail(TradeItem trade) {
+        List<LegItem> tradeLegs = trade.getLegs();
         boolean saveTrade = false;
         if(trade.getTrailProfitRupees() != null) {
             // trail sl
             double pnl = calculateTradePnl(trade);
             int times = (int) (pnl / trade.getTrailProfitRupees());
             double newSl = trade.getTrailSlRupees() * times;
-            boolean updateSl = false;
-            if(trade.getStopLossRupees() == null && times > 0) {
-                updateSl = true;
-            }
+            boolean updateSl = trade.getStopLossRupees() == null && times > 0;
             if(trade.getStopLossRupees() != null) {
                 if(trade.getStopLossRupees() < 0) {
                     if (times > 0) {
@@ -332,7 +328,7 @@ public class NiftyStrategyService implements TickListener {
         }
         double totalPnl = 0;
         for(int i=0;i<tradeLegs.size();i++) {
-            LegEntity leg = tradeLegs.get(i);
+            LegItem leg = tradeLegs.get(i);
             double legPnl = calculateLegPnl(leg);
             totalPnl += legPnl;
             if(leg.getExitPrice() != null) continue;
@@ -363,9 +359,9 @@ public class NiftyStrategyService implements TickListener {
         }
         // Run thread pool logic for trades
         try {
-            List<TradeEntity> trades = new ArrayList<>(activeTrades.values());
+            List<TradeItem> trades = new ArrayList<>(activeTrades.values());
             ExecutorService executor = Executors.newFixedThreadPool(Math.min(trades.size(), 10));
-            for (TradeEntity trade : trades) {
+            for (TradeItem trade : trades) {
                 executor.submit(() -> {
 //                    if(StrategyUtil.isDevEnv(activeProfile)) {
                         ServerTradeDto dto = convertToDto(trade);
@@ -375,26 +371,35 @@ public class NiftyStrategyService implements TickListener {
                 });
             }
             executor.shutdown();
-            executor.awaitTermination(30, TimeUnit.SECONDS);
+            boolean finished = executor.awaitTermination(10, TimeUnit.SECONDS);
+            if (!finished) {
+                System.out.println("LTP update tasks did not finish within timeout.");
+                // allow future calls by resetting manually here and skipping `finally`
+                isLtpUpdating.set(false);
+            }
         } catch (Exception ex) {
             System.out.println("onLtpUpdate failed - " + ex.getMessage());
+            isLtpUpdating.set(false); // ensure it resets even on exception
         } finally {
-            isLtpUpdating.set(false);
+            // only reset if it wasn't already reset on timeout/exception
+            if (isLtpUpdating.get()) {
+                isLtpUpdating.set(false);
+            }
         }
     }
 
     public List<ServerTradeDto> getAllTrades() {
-        activeTrades.clear();
-        List<TradeEntity> trades = tradeRepository.findAll();
-        for (TradeEntity trade : trades) {
-            if (trade.getExitTimestamp() == null) {
+        if(activeTrades.isEmpty()) {
+            activeTrades.clear();
+            List<TradeItem> trades = dynamoDbService.getAllTrades();
+            for (TradeItem trade : trades) {
                 activeTrades.put(trade.getTradeId(), trade);
             }
         }
-        return trades.stream().map(this::convertToDto).collect(Collectors.toList());
+        return activeTrades.values().stream().map(this::convertToDto).collect(Collectors.toList());
     }
 
-    public ServerTradeDto convertToDto(TradeEntity trade) {
+    public ServerTradeDto convertToDto(TradeItem trade) {
         List<ServerLegDto> legDtos = trade.getLegs().stream().map(leg -> new ServerLegDto(
                 leg.getSymbol(),
                 leg.getEntryPrice(),
@@ -413,12 +418,13 @@ public class NiftyStrategyService implements TickListener {
         );
     }
 
-    public ServerTradeDto getUpdatedTrade(int tradeId) {
-        Optional<TradeEntity> trade = tradeRepository.findById(tradeId);
-        if(trade.isPresent()) {
-            return convertToDto(trade.get());
-        } else {
-            throw new RuntimeException("No trade present with tradeId = " + tradeId);
-        }
+    public ServerTradeDto getUpdatedTrade(String tradeId) {
+        TradeItem trade;
+        if(!activeTrades.containsKey(tradeId)) {
+            trade = dynamoDbService.getTradeById(tradeId);
+            if(trade == null) return null;
+            activeTrades.put(tradeId, trade);
+        } else trade = activeTrades.get(tradeId);
+        return convertToDto(trade);
     }
 }

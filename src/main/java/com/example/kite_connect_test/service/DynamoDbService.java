@@ -1,0 +1,44 @@
+package com.example.kite_connect_test.service;
+
+import com.example.kite_connect_test.model.TradeItem;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.stereotype.Service;
+import software.amazon.awssdk.enhanced.dynamodb.DynamoDbTable;
+import software.amazon.awssdk.enhanced.dynamodb.Expression;
+import software.amazon.awssdk.enhanced.dynamodb.Key;
+import software.amazon.awssdk.enhanced.dynamodb.model.ScanEnhancedRequest;
+
+import java.util.List;
+import java.util.stream.Collectors;
+
+@Service
+public class DynamoDbService {
+
+    @Autowired
+    private DynamoDbTable<TradeItem> tradeTable;
+
+    public void saveTrade(TradeItem tradeItem) {
+        tradeTable.putItem(tradeItem);
+    }
+
+    public List<TradeItem> getAllTrades() {
+        // Build filter expression: "attribute_not_exists(exitTimestamp)"
+        Expression filterExpression = Expression.builder()
+                .expression("attribute_not_exists(exitTimestamp)")
+                .build();
+
+        ScanEnhancedRequest request = ScanEnhancedRequest.builder()
+                .filterExpression(filterExpression)
+                .build();
+
+        return tradeTable.scan(request)
+                .items()
+                .stream()
+                .collect(Collectors.toList());
+    }
+
+    public TradeItem getTradeById(String tradeId) {
+        Key key = Key.builder().partitionValue(tradeId).build();
+        return tradeTable.getItem(r -> r.key(key));
+    }
+}

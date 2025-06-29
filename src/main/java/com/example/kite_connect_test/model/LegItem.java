@@ -1,18 +1,13 @@
 package com.example.kite_connect_test.model;
 
-import jakarta.persistence.*;
 import lombok.Getter;
 import lombok.Setter;
+import software.amazon.awssdk.enhanced.dynamodb.mapper.annotations.DynamoDbBean;
 
-@Entity
-@Table(name = "legs")
+@DynamoDbBean
 @Getter
 @Setter
-public class LegEntity {
-    @Id
-    @GeneratedValue(strategy = GenerationType.IDENTITY)
-    private Integer id;
-
+public class LegItem {
     private long insToken;
     private String symbol;
     private Double entryPrice;
@@ -20,8 +15,4 @@ public class LegEntity {
     private Integer qty;
     private String buysell;
     private Double stopLossRupees;
-
-    @ManyToOne(fetch = FetchType.LAZY)
-    @JoinColumn(name = "trade_id")
-    private TradeEntity trade;
 }

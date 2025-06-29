@@ -10,7 +10,7 @@ import java.util.List;
 @NoArgsConstructor
 @AllArgsConstructor
 public class ServerTradeDto {
-    public Integer tradeId;
+    public String tradeId;
     public String entryTimestamp;
     public String exitTimestamp;
     public List<ServerLegDto> legs;

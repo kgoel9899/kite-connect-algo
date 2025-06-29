@@ -420,13 +420,18 @@
 
     function refreshTrade(tradeId) {
       fetch(`/api/strategy/trade/${tradeId}`)
-        .then(res => res.json())
+        .then(res => {
+          if (!res.ok) {
+            alert("Trade not found");
+            throw new Error(`HTTP ${res.status}`);
+          }
+          return res.json();
+        })
         .then(trade => {
           updateTradeTable(trade);
         })
         .catch(err => {
           console.error("Failed to refresh trade:", err);
-          alert("Could not refresh trade");
         });
     }
 
@@ -473,15 +478,9 @@
       })
         .then(res => {
           if (res.ok) {
-            return res.json().then(data => {
-                document.getElementById('authStatus').textContent = 'Access token set successfully!';
-                if (stompClient && stompClient.connected) {
-                  stompClient.send("/app/client-ready", {}, {});
-                }
-                if (data.redirect) {
-                  window.location.href = data.redirect;
-                }
-              });
+            if (stompClient && stompClient.connected) {
+              stompClient.send("/app/client-ready", {}, {});
+            }
           } else {
             return res.text().then(msg => alert(`Failed to set token: ${msg}`));
           }
@@ -506,15 +505,9 @@
       })
         .then(res => {
           if (res.ok) {
-            return res.json().then(data => {
-                document.getElementById('authStatus').textContent = 'Access token set successfully!';
-                if (stompClient && stompClient.connected) {
-                  stompClient.send("/app/client-ready", {}, {});
-                }
-                if (data.redirect) {
-                  window.location.href = data.redirect;
-                }
-              });
+            if (stompClient && stompClient.connected) {
+              stompClient.send("/app/client-ready", {}, {});
+            }
           } else {
             return res.text().then(msg => alert(`Failed to set token: ${msg}`));
           }

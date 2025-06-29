@@ -1,0 +1,32 @@
+package com.example.kite_connect_test.model;
+
+import lombok.Getter;
+import lombok.Setter;
+import software.amazon.awssdk.enhanced.dynamodb.mapper.annotations.DynamoDbAttribute;
+import software.amazon.awssdk.enhanced.dynamodb.mapper.annotations.DynamoDbBean;
+import software.amazon.awssdk.enhanced.dynamodb.mapper.annotations.DynamoDbPartitionKey;
+
+import java.util.ArrayList;
+import java.util.List;
+
+@DynamoDbBean
+@Getter
+@Setter
+public class TradeItem {
+    private String tradeId;
+    private String entryTimestamp;
+    private String exitTimestamp;
+    private Double pnl = 0.0;
+    private Boolean intraday;
+    private Double stopLossRupees;
+    private Double trailProfitRupees;
+    private Double trailSlRupees;
+
+    private List<LegItem> legs = new ArrayList<>();
+
+    @DynamoDbPartitionKey
+    @DynamoDbAttribute("tradeId")
+    public String getTradeId() {
+        return tradeId;
+    }
+}

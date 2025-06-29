@@ -56,7 +56,7 @@ public class KiteController {
 
     @PostMapping("/exit-leg")
     public ResponseEntity<String> exitLeg(
-            @RequestParam int tradeId,
+            @RequestParam String tradeId,
             @RequestParam int legIndex) throws Exception {
         if(strategyService.exitLeg(tradeId, legIndex)) {
             return ResponseEntity.ok("Exited leg " + legIndex + " of " + tradeId);
@@ -73,7 +73,7 @@ public class KiteController {
 
     @GetMapping("/trades")
     public List<ServerTradeDto> getAllTrades() {
-        return strategyService.getAllTrades();
+         return strategyService.getAllTrades();
     }
 
     @PostMapping("/set-token")
@@ -82,7 +82,7 @@ public class KiteController {
         try {
             if(strategyService.setAccessToken(token)) {
                 authenticated = true;
-                return ResponseEntity.ok(Map.of("redirect", "/index.html"));
+                return ResponseEntity.ok().build();
             } else {
                 return ResponseEntity.status(HttpStatus.UNAUTHORIZED)
                         .body("Invalid token or failed to initialize.");
@@ -100,7 +100,7 @@ public class KiteController {
         try {
             if(strategyService.setManualAccessToken(token)) {
                 authenticated = true;
-                return ResponseEntity.ok(Map.of("redirect", "/index.html"));
+                return ResponseEntity.ok().build();
             } else {
                 return ResponseEntity.status(HttpStatus.UNAUTHORIZED)
                         .body("Invalid token or failed to initialize.");
@@ -113,8 +113,11 @@ public class KiteController {
     }
 
     @GetMapping("/trade/{tradeId}")
-    public ResponseEntity<ServerTradeDto> getTradePnl(@PathVariable int tradeId) {
+    public ResponseEntity<ServerTradeDto> getTradePnl(@PathVariable String tradeId) {
         ServerTradeDto trade = strategyService.getUpdatedTrade(tradeId);
+        if(trade == null) {
+            return ResponseEntity.status(HttpStatus.NOT_FOUND).build();
+        }
         return ResponseEntity.ok(trade);
     }
 
