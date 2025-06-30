@@ -218,6 +218,7 @@
 
       legRow.innerHTML = `
         <select class="expiryTypeSelect">
+          <option value="Today" ${defaultExpiry === 'Today' ? 'selected' : ''}>Today</option>
           <option value="Weekly" ${defaultExpiry === 'Weekly' ? 'selected' : ''}>Weekly</option>
           <option value="Monthly" ${defaultExpiry === 'Monthly' ? 'selected' : ''}>Monthly</option>
         </select>

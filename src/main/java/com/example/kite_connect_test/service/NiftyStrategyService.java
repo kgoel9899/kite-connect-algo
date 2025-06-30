@@ -12,8 +12,8 @@ import com.example.kite_connect_test.util.StrategyUtil;
 import com.example.kite_connect_test.websocket.publisher.TradeWebSocketPublisher;
 import com.zerodhatech.kiteconnect.KiteConnect;
 import com.zerodhatech.kiteconnect.kitehttp.exceptions.KiteException;
-import com.zerodhatech.models.Instrument;
-import com.zerodhatech.models.User;
+import com.zerodhatech.kiteconnect.utils.Constants;
+import com.zerodhatech.models.*;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.scheduling.annotation.Scheduled;
@@ -96,52 +96,122 @@ public class NiftyStrategyService implements TickListener {
         }
     }
 
+    private OrderParams mapLegToOrderParams(LegItem leg, boolean intraday, boolean isExiting) {
+        OrderParams params = new OrderParams();
+        params.exchange = Constants.EXCHANGE_NFO;
+        params.tradingsymbol = leg.getSymbol();
+        boolean isBuy = leg.getBuysell().equalsIgnoreCase("BUY");
+        if(isExiting) {
+            params.transactionType = isBuy ? Constants.TRANSACTION_TYPE_SELL : Constants.TRANSACTION_TYPE_BUY;
+        } else {
+            params.transactionType = isBuy ? Constants.TRANSACTION_TYPE_BUY : Constants.TRANSACTION_TYPE_SELL;
+        }
+        params.orderType = Constants.ORDER_TYPE_MARKET;
+        if(intraday) params.product = Constants.PRODUCT_MIS;
+        else params.product = Constants.PRODUCT_NRML;
+        params.quantity = leg.getQty();
+        params.validity = Constants.VALIDITY_DAY;
+        params.tag = "algo_order";
+        return params;
+    }
+
+    private void moveBuyFirst(TradeItem tradeItem) {
+        tradeItem.getLegs().sort((a, b) -> {
+            if (a.getBuysell().equalsIgnoreCase("BUY") && !b.getBuysell().equalsIgnoreCase("BUY")) {
+                return -1; // a comes before b
+            } else if (!a.getBuysell().equalsIgnoreCase("BUY") && b.getBuysell().equalsIgnoreCase("BUY")) {
+                return 1;  // b comes before a
+            } else {
+                return 0;  // order unchanged
+            }
+        });
+    }
+
     private void saveTrade(TradeItem tradeItem) {
-        dynamoDbService.saveTrade(tradeItem);
+        dynamoDbService.saveTradeInDb(tradeItem);
         ServerTradeDto serverTradeDto = convertToDto(tradeItem);
         webSocketPublisher.sendTradeUpdate(serverTradeDto);
         activeTrades.put(tradeItem.getTradeId(), tradeItem);
     }
 
-    public boolean executeCustomStrategy(ClientTradeDto request) {
-        // hack to ensure kite and ticker are connected
+    private void placeRealLegOrder(TradeItem tradeItem, LegItem leg, boolean isExiting) throws Exception, KiteException {
+        if(isExiting && leg.getActualOrderId() == null) {
+            // exit only successful legs
+            return;
+        }
+        OrderParams legOrder = mapLegToOrderParams(leg, tradeItem.getIntraday(), isExiting);
+        Order response = kiteConnect.placeOrder(legOrder, Constants.VARIETY_REGULAR);
+        boolean placed = false;
+        for (int rep = 0; rep < 10; rep++) {
+            List<Order> history = kiteConnect.getOrderHistory(response.orderId);
+            Order last = history.get(history.size() - 1);
+            if (last.status.equals("COMPLETE")) {
+                if(isExiting) leg.setExitPrice(Double.valueOf(last.averagePrice));
+                else leg.setEntryPrice(Double.valueOf(last.averagePrice));
+                placed = true;
+                break;
+            } else if (last.status.equals("REJECTED")) throw new Exception();
+            Thread.sleep(200); // wait 0.2 sec before retry
+        }
+        if (!placed) throw new Exception();
+        else leg.setActualOrderId(response.orderId); // if set, means it has been executed successfully
+    }
+
+    // only for entering a trade
+    private boolean executeTrade(TradeItem tradeItem) {
         try {
+            moveBuyFirst(tradeItem);
+            activeTrades.put(tradeItem.getTradeId(), tradeItem);
+            if (tradeItem.getReal()) {
+                List<LegItem> legs = tradeItem.getLegs();
+                for (LegItem leg : legs) {
+                    placeRealLegOrder(tradeItem, leg, false);
+                }
+            }
+            tradeItem.setEntryTimestamp(StrategyUtil.getTimestamp());
+            saveTrade(tradeItem);
+        } catch (Exception | KiteException e) {
+            exitTrade(tradeItem);
+            return false;
+        }
+        return true;
+    }
+
+    public boolean executeCustomStrategy(ClientTradeDto request) {
+        try {
+            // hack to ensure kite and ticker are connected
             kiteConnect.getProfile();
+            TradeItem trade = new TradeItem();
+            trade.setTradeId(StrategyUtil.generateShortUuid());
+            trade.setIntraday(request.isIntraday());
+            trade.setReal(request.isReal());
+            if(request.getStopLossRupees() != null) trade.setStopLossRupees(-request.getStopLossRupees());
+            trade.setTrailProfitRupees(request.getTrailProfitRupees());
+            trade.setTrailSlRupees(request.getTrailSlRupees());
+            List<LegItem> legItems = new ArrayList<>();
+            for (ClientLegDto legDto : request.getLegs()) {
+                String expiry = legDto.getExpiryType();
+                Instrument instrument = getInstrument(request.getIndex(), legDto.getSpotPrice(), legDto.getType(), expiry);
+                if(instrument == null) {
+                    return false;
+                }
+                long token = instrument.instrument_token;
+                double entryPrice = getOptionLTP(token);
+                LegItem leg = new LegItem();
+                leg.setInsToken(token);
+                leg.setSymbol(instrument.tradingsymbol);
+                leg.setEntryPrice(entryPrice);
+                leg.setQty(legDto.getQuantity());
+                leg.setBuysell(legDto.getPosition());
+                if(legDto.getStopLossRupees() != null) leg.setStopLossRupees(-legDto.getStopLossRupees());
+                legItems.add(leg);
+            }
+            trade.setLegs(legItems);
+            if(!executeTrade(trade)) throw new Exception();
+            return true;
         } catch (Exception | KiteException e) {
             return false;
         }
-        TradeItem trade = new TradeItem();
-        trade.setTradeId(StrategyUtil.generateShortUuid());
-        trade.setEntryTimestamp(StrategyUtil.getTimestamp());
-        trade.setIntraday(request.isIntraday());
-        if(request.getStopLossRupees() != null) trade.setStopLossRupees(-request.getStopLossRupees());
-        trade.setTrailProfitRupees(request.getTrailProfitRupees());
-        trade.setTrailSlRupees(request.getTrailSlRupees());
-        List<LegItem> legItems = new ArrayList<>();
-        for (ClientLegDto legDto : request.getLegs()) {
-            String expiry = legDto.getExpiryType();
-            Instrument instrument = getInstrument(request.getIndex(), legDto.getSpotPrice(), legDto.getType(), expiry);
-            if(instrument == null) {
-                return false;
-            }
-            long token = instrument.instrument_token;
-            double entryPrice = getOptionLTP(token);
-            LegItem leg = new LegItem();
-            leg.setInsToken(token);
-            leg.setSymbol(instrument.tradingsymbol);
-            leg.setEntryPrice(entryPrice);
-            leg.setQty(legDto.getQuantity());
-            leg.setBuysell(legDto.getPosition());
-            if(legDto.getStopLossRupees() != null) leg.setStopLossRupees(-legDto.getStopLossRupees());
-            legItems.add(leg);
-        }
-        trade.setLegs(legItems);
-        if(!request.isReal()) {
-            saveTrade(trade);
-        } else {
-            System.out.println("Requested real trade");
-        }
-        return true;
     }
 
     // Sample scheduled entry: at 9:30AM on weekdays, start a new trade.
@@ -153,16 +223,16 @@ public class NiftyStrategyService implements TickListener {
             int atmStrike = (int) (Math.round(niftySpot / 50) * 50);
             TradeItem trade = new TradeItem();
             trade.setTradeId(StrategyUtil.generateShortUuid());
-            trade.setEntryTimestamp(StrategyUtil.getTimestamp());
             trade.setIntraday(true);
+            trade.setReal(true);
             trade.setStopLossRupees(-2250.0);
             trade.setTrailProfitRupees(2200.0);
-            trade.setTrailSlRupees(500.0);
+            trade.setTrailSlRupees(600.0);
             List<LegItem> legs = new ArrayList<>();
-            Instrument ce = getInstrument("NIFTY", atmStrike, "CE", "Weekly");
+            Instrument ce = getInstrument("NIFTY", atmStrike, "CE", "Today");
             if(ce == null) throw new Exception();
             long cetoken = ce.instrument_token;
-            Instrument pe = getInstrument("NIFTY", atmStrike, "PE", "Weekly");
+            Instrument pe = getInstrument("NIFTY", atmStrike, "PE", "Today");
             if(pe == null) throw new Exception();
             long petoken = pe.instrument_token;
             double ceLtp = getOptionLTP(cetoken);
@@ -184,7 +254,7 @@ public class NiftyStrategyService implements TickListener {
             legs.add(peLeg);
 
             trade.setLegs(legs);
-            saveTrade(trade);
+            if(!executeTrade(trade)) throw new Exception();
         } catch (Exception | KiteException e) {
             System.out.println("Unable to sell atm straddle");
         }
@@ -236,18 +306,23 @@ public class NiftyStrategyService implements TickListener {
                     inst.instrument_type.equals(optionType) &&
                     inst.strike.equals(Integer.toString(strikePrice)) &&
                     inst.expiry.after(now)) {
-                if(expiry.equals("Weekly")) {
+                if(expiry.equals("Today")) {
+                    if(!reqExpiry.before(inst.expiry)) {
+                        reqExpiry = inst.expiry;
+                        reqInst = inst;
+                    }
+                } else if(expiry.equals("Weekly")) {
                     if(inst.expiry.before(reqExpiry)) {
                         reqExpiry = inst.expiry;
                         reqInst = inst;
                     }
-                } else {
+                } else if(expiry.equals("Monthly")){
                     if(inst.tradingsymbol.matches(".*(JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC).*") &&
                         inst.expiry.before(reqExpiry)) {
                         reqExpiry = inst.expiry;
                         reqInst = inst;
                     }
-                }
+                } else return null;
             }
         }
         return reqInst;
@@ -259,6 +334,7 @@ public class NiftyStrategyService implements TickListener {
         for (int i=0;i<tradeLegs.size();i++) {
             exitLeg(trade.getTradeId(), i);
         }
+        activeTrades.remove(trade.getTradeId());
     }
 
     public boolean exitLeg(String tradeId, int legIndex) {
@@ -266,6 +342,16 @@ public class NiftyStrategyService implements TickListener {
         List<LegItem> legs = trade.getLegs();
         LegItem leg = legs.get(legIndex);
         if(leg.getExitPrice() != null) return false;
+        if(trade.getReal()) {
+            try {
+                placeRealLegOrder(trade, leg, true);
+            } catch (Exception | KiteException e) {
+                // ideally should not happen
+                System.out.println("DEBUGGGGGGGGGGGG IMP");
+                return false;
+            }
+            return true;
+        }
         leg.setExitPrice(getOptionLTP(leg.getInsToken()));
         trade.setPnl(trade.getPnl() + calculateLegPnl(leg));
         boolean open = false;
@@ -280,6 +366,9 @@ public class NiftyStrategyService implements TickListener {
         }
         tickerManager.unsubscribeToken(leg.getInsToken());
         saveTrade(trade);
+        if(!open) {
+            activeTrades.remove(tradeId);
+        }
         return true;
     }
 
@@ -303,7 +392,7 @@ public class NiftyStrategyService implements TickListener {
 
     private void checkForSLAndTrail(TradeItem trade) {
         List<LegItem> tradeLegs = trade.getLegs();
-        boolean saveTrade = false;
+        boolean shouldSaveTrade = false;
         if(trade.getTrailProfitRupees() != null) {
             // trail sl
             double pnl = calculateTradePnl(trade);
@@ -323,7 +412,7 @@ public class NiftyStrategyService implements TickListener {
                 // update trade
                 System.out.println("trail sl updated for trade = " + trade.getTradeId() + " to " + newSl);
                 trade.setStopLossRupees(newSl);
-                saveTrade = true;
+                shouldSaveTrade = true;
             }
         }
         double totalPnl = 0;
@@ -335,14 +424,14 @@ public class NiftyStrategyService implements TickListener {
             if(leg.getStopLossRupees() == null) continue;
             if(legPnl <= leg.getStopLossRupees()) {
                 exitLeg(trade.getTradeId(), i);
-                saveTrade = false; // trailing thing would also get set here
+                shouldSaveTrade = false; // trailing thing would also get set here
             }
         }
         if(trade.getStopLossRupees() != null && totalPnl <= trade.getStopLossRupees()) {
             exitTrade(trade);
-            saveTrade = false; // trailing thing would also get set here
+            shouldSaveTrade = false; // trailing thing would also get set here
         }
-        if(saveTrade) {
+        if(shouldSaveTrade) {
             // only trailing took place
             saveTrade(trade);
         }

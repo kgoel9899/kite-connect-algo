@@ -17,6 +17,7 @@ public class TradeItem {
     private String entryTimestamp;
     private String exitTimestamp;
     private Double pnl = 0.0;
+    private Boolean real;
     private Boolean intraday;
     private Double stopLossRupees;
     private Double trailProfitRupees;

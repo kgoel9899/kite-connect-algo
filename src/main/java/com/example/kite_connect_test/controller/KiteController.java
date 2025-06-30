@@ -5,7 +5,6 @@ import com.example.kite_connect_test.service.NiftyStrategyService;
 import com.example.kite_connect_test.dto.ClientTradeDto;
 import com.example.kite_connect_test.dto.ServerTradeDto;
 import com.zerodhatech.kiteconnect.KiteConnect;
-import com.zerodhatech.kiteconnect.kitehttp.exceptions.KiteException;
 import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
@@ -37,7 +36,7 @@ public class KiteController {
 
     @GetMapping("/callback")
     public void callback(@RequestParam("request_token") String requestToken,
-                         HttpServletResponse response) throws Exception, KiteException {
+                         HttpServletResponse response) throws Exception {
         strategyService.setAccessToken(requestToken);
         authenticated = true;
         response.sendRedirect("/index.html");
@@ -77,7 +76,7 @@ public class KiteController {
     }
 
     @PostMapping("/set-token")
-    public ResponseEntity<?> setToken(@RequestBody Map<String, String> body, HttpServletResponse response) {
+    public ResponseEntity<?> setToken(@RequestBody Map<String, String> body) {
         String token = body.get("requestToken");
         try {
             if(strategyService.setAccessToken(token)) {
@@ -95,7 +94,7 @@ public class KiteController {
     }
 
     @PostMapping("/set-access-token")
-    public ResponseEntity<?> setAccessToken(@RequestBody Map<String, String> body, HttpServletResponse response) {
+    public ResponseEntity<?> setAccessToken(@RequestBody Map<String, String> body) {
         String token = body.get("accessToken");
         try {
             if(strategyService.setManualAccessToken(token)) {

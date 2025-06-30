@@ -8,6 +8,7 @@ import software.amazon.awssdk.enhanced.dynamodb.mapper.annotations.DynamoDbBean;
 @Getter
 @Setter
 public class LegItem {
+    private String actualOrderId;
     private long insToken;
     private String symbol;
     private Double entryPrice;

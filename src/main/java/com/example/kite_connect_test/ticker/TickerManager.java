@@ -1,12 +1,9 @@
 package com.example.kite_connect_test.ticker;
 
-import com.neovisionaries.ws.client.OpeningHandshakeException;
 import com.zerodhatech.kiteconnect.KiteConnect;
 import com.zerodhatech.kiteconnect.kitehttp.exceptions.KiteException;
-import com.zerodhatech.models.Order;
 import com.zerodhatech.models.Tick;
 import com.zerodhatech.ticker.KiteTicker;
-import com.zerodhatech.ticker.OnOrderUpdate;
 import org.springframework.stereotype.Component;
 
 import java.util.ArrayList;
@@ -27,12 +24,7 @@ public class TickerManager {
     public void init(KiteConnect kiteConnect) throws Exception, KiteException {
         ticker = new KiteTicker(kiteConnect.getAccessToken(), kiteConnect.getApiKey());
 
-        ticker.setOnConnectedListener(() -> {
-            System.out.println("Ticker connected");
-            if (!subscribedTokens.isEmpty()) {
-                ticker.subscribe(new ArrayList<>(subscribedTokens));
-            }
-        });
+        ticker.setOnConnectedListener(() -> System.out.println("Ticker connected"));
 
         ticker.setOnTickerArrivalListener(ticks -> {
             for (Tick tick : ticks) {
@@ -56,7 +48,6 @@ public class TickerManager {
     }
 
     public void subscribeToken(long token) {
-        if(ticker.isConnectionOpen())
         if (subscribedTokens.add(token)) {
             ArrayList<Long> tok = new ArrayList<>(List.of(token));
             ticker.subscribe(tok);

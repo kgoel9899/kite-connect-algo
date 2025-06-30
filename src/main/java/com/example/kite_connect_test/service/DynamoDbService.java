@@ -17,7 +17,7 @@ public class DynamoDbService {
     @Autowired
     private DynamoDbTable<TradeItem> tradeTable;
 
-    public void saveTrade(TradeItem tradeItem) {
+    public void saveTradeInDb(TradeItem tradeItem) {
         tradeTable.putItem(tradeItem);
     }
 
