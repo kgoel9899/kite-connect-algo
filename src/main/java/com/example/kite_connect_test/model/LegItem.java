@@ -11,6 +11,7 @@ public class LegItem {
     private String actualOrderId;
     private long insToken;
     private String symbol;
+    private String exchange;
     private Double entryPrice;
     private Double exitPrice;
     private Integer qty;
