@@ -307,25 +307,29 @@ public class NiftyStrategyService implements TickListener {
         for(Instrument inst : allInstruments) {
             if(inst.name.equals(underlying) &&
                     inst.instrument_type.equals(optionType) &&
-                    inst.strike.equals(Integer.toString(strikePrice)) &&
-                    inst.expiry.after(now)) {
+                    inst.strike.equals(Integer.toString(strikePrice))) {
                 if(expiry.equals("Today")) {
-                    if(!reqExpiry.before(inst.expiry)) {
+                    if(inst.expiry.before(now)) {
                         reqExpiry = inst.expiry;
                         reqInst = inst;
                     }
-                } else if(expiry.equals("Weekly")) {
-                    if(inst.expiry.before(reqExpiry)) {
-                        reqExpiry = inst.expiry;
-                        reqInst = inst;
+                } else {
+                    if(inst.expiry.before(now)) {
+                        continue;
                     }
-                } else if(expiry.equals("Monthly")){
-                    if(inst.tradingsymbol.matches(".*(JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC).*") &&
-                        inst.expiry.before(reqExpiry)) {
-                        reqExpiry = inst.expiry;
-                        reqInst = inst;
-                    }
-                } else return null;
+                    if(expiry.equals("Weekly")) {
+                        if(inst.expiry.before(reqExpiry)) {
+                            reqExpiry = inst.expiry;
+                            reqInst = inst;
+                        }
+                    } else if(expiry.equals("Monthly")){
+                        if(inst.tradingsymbol.matches(".*(JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC).*") &&
+                                inst.expiry.before(reqExpiry)) {
+                            reqExpiry = inst.expiry;
+                            reqInst = inst;
+                        }
+                    } else return null;
+                }
             }
         }
         return reqInst;
@@ -455,10 +459,10 @@ public class NiftyStrategyService implements TickListener {
             ExecutorService executor = Executors.newFixedThreadPool(Math.min(trades.size(), 10));
             for (TradeItem trade : trades) {
                 executor.submit(() -> {
-//                    if(StrategyUtil.isDevEnv(activeProfile)) {
+                    if(StrategyUtil.isDevEnv(activeProfile)) {
                         ServerTradeDto dto = convertToDto(trade);
                         webSocketPublisher.sendTradeUpdate(dto);
-//                    }
+                    }
                     checkForSLAndTrail(trade);
                 });
             }
