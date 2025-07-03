@@ -142,7 +142,7 @@ public class NiftyStrategyService implements TickListener {
         OrderParams legOrder = mapLegToOrderParams(leg, tradeItem.getIntraday(), isExiting);
         Order response = kiteConnect.placeOrder(legOrder, Constants.VARIETY_REGULAR);
         boolean placed = false;
-        for (int rep = 0; rep < 10; rep++) {
+        for (int rep = 0; rep < (isExiting ? 500 : 10); rep++) { // if exiting, try for 100 seconds otherwise 2 seconds
             List<Order> history = kiteConnect.getOrderHistory(response.orderId);
             Order last = history.get(history.size() - 1);
             if (last.status.equals("COMPLETE")) {
