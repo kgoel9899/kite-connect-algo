@@ -40,6 +40,7 @@ public class NiftyStrategyService implements TickListener {
     private final Map<Long, String> tokenToSymbol = new HashMap<>();
     private final List<Instrument> allInstruments = new ArrayList<>();
     private final AtomicBoolean isLtpUpdating = new AtomicBoolean(false);
+    private final AtomicBoolean suppressSlCheck = new AtomicBoolean(false);
 
     @Autowired
     private DynamoDbService dynamoDbService;
@@ -344,6 +345,25 @@ public class NiftyStrategyService implements TickListener {
         activeTrades.remove(trade.getTradeId());
     }
 
+    private void updateTradeAfterLegExited(TradeItem trade, LegItem leg) {
+        trade.setPnl(trade.getPnl() + calculateLegPnl(leg));
+        boolean open = false;
+        for (LegItem currLeg : trade.getLegs()) {
+            if (currLeg.getExitPrice() == null) {
+                open = true;
+                break;
+            }
+        }
+        if (!open) {
+            trade.setExitTimestamp(StrategyUtil.getTimestamp());
+        }
+        tickerManager.unsubscribeToken(leg.getInsToken());
+        saveTrade(trade);
+        if(!open) {
+            activeTrades.remove(trade.getTradeId());
+        }
+    }
+
     public boolean exitLeg(String tradeId, int legIndex) {
         TradeItem trade = activeTrades.get(tradeId);
         List<LegItem> legs = trade.getLegs();
@@ -357,25 +377,8 @@ public class NiftyStrategyService implements TickListener {
                 System.out.println("DEBUGGGGGGGGGGGG IMP");
                 return false;
             }
-            return true;
-        }
-        leg.setExitPrice(getOptionLTP(leg.getInsToken()));
-        trade.setPnl(trade.getPnl() + calculateLegPnl(leg));
-        boolean open = false;
-        for (LegItem currLeg : legs) {
-            if (currLeg.getExitPrice() == null) {
-                open = true;
-                break;
-            }
-        }
-        if (!open) {
-            trade.setExitTimestamp(StrategyUtil.getTimestamp());
-        }
-        tickerManager.unsubscribeToken(leg.getInsToken());
-        saveTrade(trade);
-        if(!open) {
-            activeTrades.remove(tradeId);
-        }
+        } else leg.setExitPrice(getOptionLTP(leg.getInsToken()));
+        updateTradeAfterLegExited(trade, leg);
         return true;
     }
 
@@ -398,6 +401,10 @@ public class NiftyStrategyService implements TickListener {
     }
 
     private void checkForSLAndTrail(TradeItem trade) {
+        if(suppressSlCheck.get()) {
+            System.out.println("Skipping SL check, as some manual Kite order was placed.");
+            return;
+        }
         List<LegItem> tradeLegs = trade.getLegs();
         boolean shouldSaveTrade = false;
         if(trade.getTrailProfitRupees() != null) {
@@ -481,6 +488,32 @@ public class NiftyStrategyService implements TickListener {
             if (isLtpUpdating.get()) {
                 isLtpUpdating.set(false);
             }
+        }
+    }
+
+    @Override
+    public void onOrderUpdate(Order order) {
+        if("COMPLETED".equalsIgnoreCase(order.status) && !"algo_order".equalsIgnoreCase(order.tag)) {
+            suppressSlCheck.set(true);
+            // only for orders placed manually on kite app
+            List<TradeItem> trades = new ArrayList<>(activeTrades.values());
+            for(TradeItem trade : trades) {
+                boolean done = false;
+                for(LegItem leg : trade.getLegs()) {
+                    if(leg.getExitPrice() != null) continue;
+                    if(order.tradingSymbol.equalsIgnoreCase(leg.getSymbol())) {
+                        if((order.transactionType.equals("BUY") && leg.getBuysell().equals("SELL")) ||
+                                (order.transactionType.equals("SELL") && leg.getBuysell().equals("BUY"))) {
+                            // this was the exit of the leg, just update the db
+                            updateTradeAfterLegExited(trade, leg);
+                            done = true;
+                            break;
+                        }
+                    }
+                }
+                if(done) break;
+            }
+            suppressSlCheck.set(false);
         }
     }
 

@@ -2,6 +2,7 @@ package com.example.kite_connect_test.ticker;
 
 import com.zerodhatech.kiteconnect.KiteConnect;
 import com.zerodhatech.kiteconnect.kitehttp.exceptions.KiteException;
+import com.zerodhatech.models.Order;
 import com.zerodhatech.models.Tick;
 import com.zerodhatech.ticker.KiteTicker;
 import org.springframework.stereotype.Component;
@@ -10,8 +11,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.*;
 
 @Component
 public class TickerManager {
@@ -20,6 +20,8 @@ public class TickerManager {
     private final Set<Long> subscribedTokens = ConcurrentHashMap.newKeySet();
     private final Map<Long, Double> latestLtps = new ConcurrentHashMap<>();
     private final List<TickListener> listeners = new CopyOnWriteArrayList<>();
+    private final BlockingQueue<Order> orderUpdates = new LinkedBlockingQueue<>();
+    private final ExecutorService kiteOrderProcessor = Executors.newSingleThreadExecutor(); // Ensures 1-at-a-time
 
     public void init(KiteConnect kiteConnect) throws Exception, KiteException {
         ticker = new KiteTicker(kiteConnect.getAccessToken(), kiteConnect.getApiKey());
@@ -37,7 +39,13 @@ public class TickerManager {
             }
         });
 
-        ticker.setOnOrderUpdateListener(order -> System.out.println("Order update received: " + order.orderId + " - Status: " + order.status));
+        ticker.setOnOrderUpdateListener(order -> {
+            System.out.println("Order update received: " + order.orderId + " - Status: " + order.status);
+            orderUpdates.offer(order);
+            for(TickListener listener : listeners) {
+                listener.onOrderUpdate(order);
+            }
+        });
 
         ticker.setTryReconnection(true);
         //maximum retries and should be greater than 0
@@ -45,6 +53,24 @@ public class TickerManager {
         //set maximum retry interval in seconds
         ticker.setMaximumRetryInterval(30);
         ticker.connect();
+        startKiteOrderUpdateProcessor(); // Start order update processing after WebSocket connection
+    }
+
+    public void startKiteOrderUpdateProcessor() {
+        kiteOrderProcessor.submit(() -> {
+            while (true) {
+                try {
+                    Order order = orderUpdates.take(); // blocks until available
+                    for (TickListener listener : listeners) {
+                        listener.onOrderUpdate(order); // Notify all listeners safely
+                    }
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    System.err.println("Order processor interrupted, exiting...");
+                    break;
+                }
+            }
+        });
     }
 
     public void subscribeToken(long token) {
