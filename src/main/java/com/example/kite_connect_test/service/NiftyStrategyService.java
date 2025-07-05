@@ -674,7 +674,7 @@ public class NiftyStrategyService implements TickListener {
                     duration == 1 ? "minute" : "3minute",
                     false, true
             );
-            Path path = Paths.get("data.log");
+            Path path = Paths.get("data.csv");
             boolean exists = Files.exists(path);
             try (BufferedWriter writer = Files.newBufferedWriter(
                     path, StandardOpenOption.CREATE, StandardOpenOption.APPEND)) {
