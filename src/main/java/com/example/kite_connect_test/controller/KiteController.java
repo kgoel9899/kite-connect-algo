@@ -56,12 +56,22 @@ public class KiteController {
     @PostMapping("/exit-leg")
     public ResponseEntity<String> exitLeg(
             @RequestParam String tradeId,
-            @RequestParam int legIndex) throws Exception {
+            @RequestParam int legIndex) {
         if(strategyService.exitLeg(tradeId, legIndex)) {
             return ResponseEntity.ok("Exited leg " + legIndex + " of " + tradeId);
         } else {
             return ResponseEntity.status(HttpStatus.BAD_REQUEST)
                     .body("Unable to exit the leg");
+        }
+    }
+
+    @PostMapping("/exit-trade")
+    public ResponseEntity<String> exitTrade(@RequestParam String tradeId) {
+        if(strategyService.exitTrade(tradeId)) {
+            return ResponseEntity.ok("Exited trade: " + tradeId);
+        } else {
+            return ResponseEntity.status(HttpStatus.BAD_REQUEST)
+                    .body("Unable to exit the trade");
         }
     }
 

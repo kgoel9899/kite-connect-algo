@@ -5,6 +5,8 @@ import com.zerodhatech.kiteconnect.kitehttp.exceptions.KiteException;
 import com.zerodhatech.models.Order;
 import com.zerodhatech.models.Tick;
 import com.zerodhatech.ticker.KiteTicker;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 
 import java.util.ArrayList;
@@ -22,11 +24,13 @@ public class TickerManager {
     private final List<TickListener> listeners = new CopyOnWriteArrayList<>();
     private final BlockingQueue<Order> orderUpdates = new LinkedBlockingQueue<>();
     private final ExecutorService kiteOrderProcessor = Executors.newSingleThreadExecutor(); // Ensures 1-at-a-time
+    private static final Logger logger = LoggerFactory.getLogger(TickerManager.class);
+
 
     public void init(KiteConnect kiteConnect) throws Exception, KiteException {
         ticker = new KiteTicker(kiteConnect.getAccessToken(), kiteConnect.getApiKey());
 
-        ticker.setOnConnectedListener(() -> System.out.println("Ticker connected"));
+        ticker.setOnConnectedListener(() -> logger.trace("Ticker connected"));
 
         ticker.setOnTickerArrivalListener(ticks -> {
             for (Tick tick : ticks) {
@@ -40,7 +44,7 @@ public class TickerManager {
         });
 
         ticker.setOnOrderUpdateListener(order -> {
-            System.out.println("Order update received: " + order.orderId + " - Status: " + order.status);
+            logger.info("Order update received: {} - Status: {}", order.orderId, order.status);
             orderUpdates.offer(order);
             for(TickListener listener : listeners) {
                 listener.onOrderUpdate(order);

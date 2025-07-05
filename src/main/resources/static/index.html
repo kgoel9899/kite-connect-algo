@@ -172,6 +172,7 @@
                     <th>Trade ID</th>
                     <th>Legs</th>
                     <th>PnL</th>
+                    <th>Actions</th>
                 </tr>
                 </thead>
                 <tbody></tbody>
@@ -341,7 +342,6 @@
           });
         })
         .catch(error => {
-          console.error('Error submitting trade:', error);
           alert("Error submitting trade.");
         });
     }
@@ -370,7 +370,6 @@
       stompClient.connect({}, () => {
         stompClient.subscribe(`/topic/auth-status`, (message) => {
           const status = JSON.parse(message.body);
-          console.log(status);
           if (status.authenticated) {
             document.getElementById('authStatus').textContent = 'Authenticated via WebSocket!';
             updateData();
@@ -407,6 +406,9 @@
           ₹ ${trade.pnl?.toFixed(2) ?? '0.00'}
           <span class="refresh-icon" onclick="refreshTrade('${trade.tradeId}')" title="Refresh PnL">🔄</span>
         </td>
+        <td>
+          <button onclick="exitTrade('${trade.tradeId}')">❌</button>
+        </td>
       `;
 
       if (row) {
@@ -432,7 +434,6 @@
           updateTradeTable(trade);
         })
         .catch(err => {
-          console.error("Failed to refresh trade:", err);
         });
     }
 
@@ -450,8 +451,25 @@
           }
         })
         .catch(err => {
-          console.error("Error exiting leg:", err);
           alert("Error exiting leg");
+        });
+    }
+
+    function exitTrade(tradeId) {
+      if (!confirm("Are you sure you want to exit the entire trade?")) return;
+
+      fetch(`/api/strategy/exit-trade?tradeId=${tradeId}`, {
+        method: 'POST'
+      })
+        .then(res => {
+          if (res.ok) {
+            alert("Trade exited successfully.");
+          } else {
+            return res.text().then(msg => alert("Failed to exit trade: " + msg));
+          }
+        })
+        .catch(err => {
+          alert("Error exiting trade.");
         });
     }
 
@@ -461,7 +479,6 @@
         const trades = await res.json();
         trades.forEach(updateTradeTable);
       } catch (err) {
-        console.error("Failed to fetch trade data:", err);
       }
     }
 
@@ -487,7 +504,6 @@
           }
         })
         .catch(err => {
-          console.error("Error setting token:", err);
           alert("Error setting token");
         });
     }
@@ -514,7 +530,6 @@
           }
         })
         .catch(err => {
-          console.error("Error setting token:", err);
           alert("Error setting token");
         });
     }
