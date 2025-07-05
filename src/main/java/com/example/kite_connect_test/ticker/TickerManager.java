@@ -30,7 +30,12 @@ public class TickerManager {
     public void init(KiteConnect kiteConnect) throws Exception, KiteException {
         ticker = new KiteTicker(kiteConnect.getAccessToken(), kiteConnect.getApiKey());
 
-        ticker.setOnConnectedListener(() -> logger.trace("Ticker connected"));
+        ticker.setOnConnectedListener(() -> {
+            logger.trace("Ticker connected");
+            for(TickListener listener : listeners) {
+                listener.updateFnoStocksList();
+            }
+        });
 
         ticker.setOnTickerArrivalListener(ticks -> {
             for (Tick tick : ticks) {

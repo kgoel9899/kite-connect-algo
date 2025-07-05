@@ -21,7 +21,16 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 
+import java.io.BufferedWriter;
 import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.Paths;
+import java.nio.file.StandardOpenOption;
+import java.time.Duration;
+import java.time.ZoneId;
+import java.time.ZonedDateTime;
+import java.time.temporal.ChronoUnit;
 import java.util.*;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -40,7 +49,13 @@ public class NiftyStrategyService implements TickListener {
     private final TickerManager tickerManager;
     private final Map<String, TradeItem> activeTrades = new ConcurrentHashMap<>();
     private final Map<Long, String> tokenToSymbol = new HashMap<>();
-    private final List<Instrument> allInstruments = new ArrayList<>();
+    private final Map<String, Long> symbolToToken = new HashMap<>();
+    private final Set<Instrument> allFnoInstruments = new HashSet<>();
+    private final Set<Instrument> allStocksInstruments = new HashSet<>();
+    private final Set<String> fnoStocks = new HashSet<>();
+    private final Set<Instrument> fnoStocksInsts = new HashSet<>();
+    private final Map<String, List<Instrument>> nameToOptions = new HashMap<>();
+    private final Map<String, Date> oneMinuteLogInsts = new HashMap<>();
     private final AtomicBoolean isLtpUpdating = new AtomicBoolean(false);
     private final AtomicBoolean suppressSlCheck = new AtomicBoolean(false);
 
@@ -66,18 +81,42 @@ public class NiftyStrategyService implements TickListener {
             try {
                 List<Instrument> nfoInstruments = kiteConnect.getInstruments("NFO");
                 List<Instrument> bfoInstruments = kiteConnect.getInstruments("BFO");
-                allInstruments.clear();
-                allInstruments.addAll(nfoInstruments);
-                allInstruments.addAll(bfoInstruments);
-                for (Instrument inst : allInstruments) {
-                    tokenToSymbol.put(inst.getInstrument_token(), inst.exchange + ":" + inst.tradingsymbol);
+                allFnoInstruments.clear();
+                allFnoInstruments.addAll(nfoInstruments);
+                allFnoInstruments.addAll(bfoInstruments);
+                for (Instrument inst : allFnoInstruments) {
+                    if(nameToOptions.get(inst.name) == null) nameToOptions.put(inst.name, new ArrayList<>());
+                    nameToOptions.get(inst.name).add(inst);
+                    tokenToSymbol.put(inst.getInstrument_token(), StrategyUtil.getInstrumentKey(inst));
+                    symbolToToken.put(StrategyUtil.getInstrumentKey(inst), inst.instrument_token);
+                    if(inst.name.contains("NIFTY") || inst.name.contains("SENSEX") || inst.name.contains("BANKEX")) continue;
+                    fnoStocks.add(inst.name);
+                }
+                // sort by expiry and strike
+                for (Map.Entry<String, List<Instrument>> entry : nameToOptions.entrySet()) {
+                    List<Instrument> sorted = entry.getValue().stream()
+                            .sorted(
+                                    Comparator.comparing(Instrument::getExpiry)
+                                            .thenComparing(Instrument::getStrike)
+                            )
+                            .collect(Collectors.toList());
+                    entry.setValue(sorted);
+                }
+                allFnoInstruments.clear();
+                List<Instrument> nseStocks = kiteConnect.getInstruments("NSE");
+                List<Instrument> bseStocks = kiteConnect.getInstruments("BSE");
+                allStocksInstruments.addAll(nseStocks);
+                allStocksInstruments.addAll(bseStocks);
+                for(Instrument inst : allStocksInstruments) {
+                    tokenToSymbol.put(inst.getInstrument_token(), StrategyUtil.getInstrumentKey(inst));
+                    symbolToToken.put(StrategyUtil.getInstrumentKey(inst), inst.instrument_token);
                 }
                 return; // success, exit method
             } catch (IOException | KiteException e) {
-                logger.error("Unable to add all instruments, attempt no. {}", attempt);
+                logger.error("Unable to add all instruments, attempt no. {} {}", attempt, e.getStackTrace());
                 if (attempt == maxRetries) {
-                    logger.error("All retries failed to add all instruments.");
-                    allInstruments.clear();
+                    logger.error("All retries failed to add all instruments. {}", e.getStackTrace());
+                    allFnoInstruments.clear();
                 } else {
                     try {
                         Thread.sleep(delayMs);
@@ -102,7 +141,7 @@ public class NiftyStrategyService implements TickListener {
             }
             return true;
         } catch (Exception | KiteException e) {
-            logger.error("Unable to set request/access token.");
+            logger.error("Unable to set request/access token. {}", e.getStackTrace());
             return false;
         }
     }
@@ -115,7 +154,7 @@ public class NiftyStrategyService implements TickListener {
             tickerManager.init(kiteConnect);
             return true;
         } catch (Exception | KiteException e) {
-            logger.error("Unable to set request/access token.");
+            logger.error("Unable to set request/access token. {}", e.getStackTrace());
             return false;
         }
     }
@@ -158,7 +197,7 @@ public class NiftyStrategyService implements TickListener {
                 if(isExiting) leg.setExitPrice(Double.valueOf(last.averagePrice));
                 else leg.setEntryPrice(Double.valueOf(last.averagePrice));
                 placed = true;
-                logger.error("Leg {} of trade {} completed", leg.getSymbol(), tradeItem.getTradeId());
+                logger.info("Leg {} of trade {} completed", leg.getSymbol(), tradeItem.getTradeId());
                 break;
             } else if (last.status.equals("REJECTED")) {
                 logger.error("Leg {} of trade {} rejected", leg.getSymbol(), tradeItem.getTradeId());
@@ -190,7 +229,7 @@ public class NiftyStrategyService implements TickListener {
             tradeItem.setEntryTimestamp(StrategyUtil.getTimestamp());
             saveTrade(tradeItem);
         } catch (Exception | KiteException e) {
-            logger.error("Error executing the last leg. Trade {} not completed, exiting executed legs.", tradeItem.getTradeId());
+            logger.error("Error executing the last leg. Trade {} not completed, exiting executed legs. {}", tradeItem.getTradeId(), e.getStackTrace());
             exitTrade(tradeItem);
             return false;
         }
@@ -285,7 +324,7 @@ public class NiftyStrategyService implements TickListener {
             }
             if(!executeTrade(trade)) throw new Exception();
         } catch (Exception | KiteException e) {
-            logger.error("Unable to sell automatic atm straddle.");
+            logger.error("Unable to sell automatic atm straddle. {}", e.getStackTrace());
         }
     }
 
@@ -302,67 +341,50 @@ public class NiftyStrategyService implements TickListener {
         }
     }
 
-    private double getNiftySpotPrice() throws Exception, KiteException {
-        String instrumentKey = "NSE:NIFTY 50"; // or "NSE:NIFTY"
-        return kiteConnect.getLTP(new String[]{instrumentKey})
-                .get(instrumentKey).lastPrice;
+    private double getNiftySpotPrice() {
+        String instrumentKey = "NSE:NIFTY 50";
+        return StrategyUtil.getLTP(new String[]{instrumentKey}, kiteConnect).get(instrumentKey).lastPrice;
     }
 
     private double getOptionLTP(long token) {
-        try {
-            tickerManager.subscribeToken(token);
-            for (int i = 0; i < 10; i++) { // Retry for ~1000ms max
-                Double ltp = tickerManager.getLastLtp(token);
-                if (ltp != null) return ltp;
-                try {
-                    Thread.sleep(100); // Wait for tick
-                } catch (InterruptedException e) {
-                    Thread.currentThread().interrupt();
-                }
+        tickerManager.subscribeToken(token);
+        for (int i = 0; i < 10; i++) { // Retry for ~1000ms max
+            Double ltp = tickerManager.getLastLtp(token);
+            if (ltp != null) return ltp;
+            try {
+                Thread.sleep(100); // Wait for tick
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
             }
-            String instrumentKey = tokenToSymbol.get(token);
-            return kiteConnect.getLTP(new String[]{instrumentKey})
-                    .get(instrumentKey).lastPrice;
-        } catch (IOException | KiteException e) {
-            logger.error("LTP not available from ticks as well as manually fetching.");
-            throw new RuntimeException(e.getMessage()); // should not happen
         }
+        String instrumentKey = tokenToSymbol.get(token);
+        return StrategyUtil.getLTP(new String[]{instrumentKey}, kiteConnect).get(instrumentKey).lastPrice;
     }
 
     // Find instrument based on underlying, strike, option type, and expiry > now.
     public Instrument getInstrument(String underlying, int strikePrice, String optionType, String expiry) {
-        Date reqExpiry = new Date(Long.MAX_VALUE);
         Date now = new Date();
-        Instrument reqInst = null;
-        for(Instrument inst : allInstruments) {
+        for(Instrument inst : nameToOptions.get(underlying)) {
             if(inst.name.equals(underlying) &&
                     inst.instrument_type.equals(optionType) &&
                     inst.strike.equals(Integer.toString(strikePrice))) {
                 if(expiry.equals("Today")) {
-                    if(inst.expiry.before(now)) {
-                        reqExpiry = inst.expiry;
-                        reqInst = inst;
-                    }
+                    return inst;
                 } else {
                     if(inst.expiry.before(now)) {
                         continue;
                     }
                     if(expiry.equals("Weekly")) {
-                        if(inst.expiry.before(reqExpiry)) {
-                            reqExpiry = inst.expiry;
-                            reqInst = inst;
-                        }
+                        return inst;
                     } else if(expiry.equals("Monthly")){
-                        if(inst.tradingsymbol.matches(".*(JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC).*") &&
-                                inst.expiry.before(reqExpiry)) {
-                            reqExpiry = inst.expiry;
-                            reqInst = inst;
+                        if(inst.tradingsymbol.matches(".*(JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC).*")) {
+                            return inst;
                         }
                     } else return null;
                 }
             }
         }
-        return reqInst;
+        return null;
     }
 
     public boolean exitTrade(String tradeId) {
@@ -427,7 +449,7 @@ public class NiftyStrategyService implements TickListener {
                 placeRealLegOrder(trade, leg, true);
             } catch (Exception | KiteException e) {
                 // ideally should not happen
-                logger.error("DEBUGG IT - Exiting leg {} of trade {} failed", leg.getSymbol(), tradeId);
+                logger.error("DEBUGG IT - Exiting leg {} of trade {} failed {}", leg.getSymbol(), tradeId, e.getStackTrace());
                 return false;
             }
         } else leg.setExitPrice(getOptionLTP(leg.getInsToken()));
@@ -536,8 +558,8 @@ public class NiftyStrategyService implements TickListener {
                 // allow future calls by resetting manually here and skipping `finally`
                 isLtpUpdating.set(false);
             }
-        } catch (Exception ex) {
-            logger.error("onLtpUpdate failed - {}", ex.getMessage());
+        } catch (Exception e) {
+            logger.error("onLtpUpdate failed - {}", e.getStackTrace());
             isLtpUpdating.set(false); // ensure it resets even on exception
         } finally {
             // only reset if it wasn't already reset on timeout/exception
@@ -572,6 +594,177 @@ public class NiftyStrategyService implements TickListener {
             }
             suppressSlCheck.set(false);
         }
+    }
+
+    @Override
+    public void updateFnoStocksList() {
+        if(!fnoStocksInsts.isEmpty()) return;
+        List<Instrument> allStocks = new ArrayList<>(allStocksInstruments);
+        allStocksInstruments.clear();
+        List<Instrument> curr = new ArrayList<>();
+        Set<String> seenNames = new HashSet<>();
+        Map<String, Instrument> keyToInst = new HashMap<>();
+        try {
+            for (int i = 0; i <= allStocks.size(); i++) {
+                if (curr.size() == 500 || i == allStocks.size()) {
+                    String[] keys = new String[curr.size()];
+                    for (int j = 0; j < curr.size(); j++) {
+                        String currKey = StrategyUtil.getInstrumentKey(curr.get(j));
+                        keyToInst.put(currKey, curr.get(j));
+                        keys[j] = currKey;
+                    }
+                    Map<String, LTPQuote> ltps = StrategyUtil.getLTP(keys, kiteConnect);
+                    for (String ltpKey : ltps.keySet()) {
+                        if (ltps.get(ltpKey).lastPrice >= 100) {
+                            Instrument inst = keyToInst.get(ltpKey);
+                            if(!seenNames.contains(inst.tradingsymbol)) {
+                                fnoStocksInsts.add(inst);
+                                seenNames.add(inst.tradingsymbol);
+                            }
+                        }
+                    }
+                    curr.clear();
+                    keyToInst.clear();
+                    if (i == allStocks.size()) break;
+                    Thread.sleep(500);
+                }
+                Instrument inst = allStocks.get(i);
+                if (!fnoStocks.contains(inst.tradingsymbol)) continue;
+                curr.add(inst);
+            }
+            logger.info("Successfully fetched fno stocks");
+        } catch (Exception e) {
+            logger.error("Error making fno stocks list {}", e.getStackTrace());
+            fnoStocksInsts.clear();
+        }
+    }
+
+    private void logData(String key, int duration) throws IOException, KiteException {
+        ZonedDateTime now = ZonedDateTime.now(ZoneId.of("Asia/Kolkata")).truncatedTo(ChronoUnit.MINUTES);
+        ZonedDateTime interval = now.minusMinutes(duration);
+        HistoricalData data = kiteConnect.getHistoricalData(
+                Date.from(interval.toInstant()),
+                Date.from(interval.toInstant()),
+                String.valueOf(symbolToToken.get(key)),
+                duration == 1 ? "minute" : "3minute",
+                false, true
+        );
+        if (data.timeStamp != null) {
+            // we are in market hours
+            double open = data.open;
+            String onlySymbol = StrategyUtil.removeExchange(key);
+            Instrument[] atm = StrategyUtil.findInstruments(nameToOptions.get(onlySymbol), onlySymbol, open);
+            if(atm[0] == null) {
+                logger.error("No instrument found for the key {}, not logging any data", key);
+                return;
+            }
+            String opKey1 = StrategyUtil.getInstrumentKey(atm[0]);
+            String opKey2 = StrategyUtil.getInstrumentKey(atm[1]);
+            HistoricalData op1 = kiteConnect.getHistoricalData(
+                    Date.from(interval.toInstant()),
+                    Date.from(interval.toInstant()),
+                    String.valueOf(symbolToToken.get(opKey1)),
+                    duration == 1 ? "minute" : "3minute",
+                    false, true
+            );
+            HistoricalData op2 = kiteConnect.getHistoricalData(
+                    Date.from(interval.toInstant()),
+                    Date.from(interval.toInstant()),
+                    String.valueOf(symbolToToken.get(opKey2)),
+                    duration == 1 ? "minute" : "3minute",
+                    false, true
+            );
+            Path path = Paths.get("data.log");
+            boolean exists = Files.exists(path);
+            try (BufferedWriter writer = Files.newBufferedWriter(
+                    path, StandardOpenOption.CREATE, StandardOpenOption.APPEND)) {
+                if (!exists) {
+                    writer.write("symbol,timestamp,open,high,low,close,op1,open,high,low,close,volume,oi,op2,open,high,low,close,volume,oi\n");
+                }
+                String line = String.format(
+                        "%s,%s,%.2f,%.2f,%.2f,%.2f,%s,%.2f,%.2f,%.2f,%.2f,%d,%d,%s,%.2f,%.2f,%.2f,%.2f,%d,%d",
+                        key, data.timeStamp, data.open, data.high, data.low, data.close,
+                        opKey1, op1.open, op1.high, op1.low, op1.close, op1.volume, op1.oi,
+                        opKey2, op2.open, op2.high, op2.low, op2.close, op2.volume, op2.oi
+                );
+                writer.write(line + "\n");
+            } catch (Exception e) {
+                logger.error("Failed to log for the symbol: {}", e.getStackTrace());
+            }
+        }
+    }
+
+    @Scheduled(cron = "5 * 9-23 * * MON-SUN")
+    public void logIndexAndOptionCandles() {
+        String[] keys = new String[]{"NSE:NIFTY 50", "BSE:SENSEX"};
+        try {
+            for (String key : keys) {
+                logData(key, 1);
+            }
+            for(String stockKey : oneMinuteLogInsts.keySet()) {
+                logData(stockKey, 1);
+            }
+            // delete stocks after 30 minutes have passed
+            Date now = new Date(); // current time
+            Iterator<Map.Entry<String, Date>> it = oneMinuteLogInsts.entrySet().iterator();
+            while (it.hasNext()) {
+                Map.Entry<String, Date> entry = it.next();
+                String key = entry.getKey();
+                Date start = entry.getValue();
+                long minutesPassed = Duration.between(start.toInstant(), now.toInstant()).toMinutes();
+                if (minutesPassed >= 30) {
+                    logger.info("30 minutes have passed for {}, won't be tracking now", key);
+                    it.remove();
+                }
+            }
+        } catch(Exception | KiteException e) {
+            logger.error("Logging index and option candles failed {}", e.getStackTrace());
+        }
+    }
+
+    @Scheduled(cron = "10 */3 9-23 * * MON-SUN") // Every 3 mins at 10 sec
+    public void runEvery3MinAndFetchLast3Candles() {
+        ZonedDateTime now = ZonedDateTime.now(ZoneId.of("Asia/Kolkata")).truncatedTo(ChronoUnit.MINUTES);
+        ZonedDateTime interval = now.minusMinutes(3);
+        String[] keys = new String[fnoStocksInsts.size()];
+        int ind = 0;
+        for (Instrument inst : fnoStocksInsts) {
+            String key = StrategyUtil.getInstrumentKey(inst);
+            if(oneMinuteLogInsts.containsKey(key)) continue;
+            keys[ind++] = key;
+        }
+        try {
+            Map<String, Quote> quotes = StrategyUtil.getQuote(keys, kiteConnect);
+            for(String key : quotes.keySet()) {
+                Quote q = quotes.get(key);
+                if(q.lastPrice == q.upperCircuitLimit || q.lastPrice == q.lowerCircuitLimit) {
+                    HistoricalData data = kiteConnect.getHistoricalData(
+                            Date.from(interval.toInstant()),
+                            Date.from(interval.toInstant()),
+                            String.valueOf(symbolToToken.get(key)),
+                            "3minute",
+                            false, true
+                    );
+                    if(data.timeStamp != null) {
+                        if(data.open == data.close && data.open == data.high && data.open == data.low) {
+                            // in circuit for the past 3 minutes
+                            oneMinuteLogInsts.put(key, new Date());
+                            logData(key, 3);
+                        }
+                    }
+                }
+            }
+        } catch (Exception | KiteException e) {
+            logger.error("Error checking for stocks' upper/lower circuits. {}", e.getStackTrace());
+        }
+
+//            HistoricalData data = kiteConnect.getHistoricalData(
+//                    Date.from(interval.toInstant()),
+//                    Date.from(interval.toInstant()),
+//                    String.valueOf(symbolToToken.get(key)),
+//                    "3minute",
+//                    false, true
+//            );
     }
 
     public List<ServerTradeDto> getAllTrades() {

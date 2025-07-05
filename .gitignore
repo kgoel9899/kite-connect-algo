@@ -1,6 +1,7 @@
 # hide sensitive information
 src/main/resources/application-prod.properties
 
+data.log
 HELP.md
 target/
 .mvn/wrapper/maven-wrapper.jar

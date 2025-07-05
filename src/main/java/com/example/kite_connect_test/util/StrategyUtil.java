@@ -5,10 +5,7 @@ import com.example.kite_connect_test.model.TradeItem;
 import com.zerodhatech.kiteconnect.KiteConnect;
 import com.zerodhatech.kiteconnect.kitehttp.exceptions.KiteException;
 import com.zerodhatech.kiteconnect.utils.Constants;
-import com.zerodhatech.models.CombinedMarginData;
-import com.zerodhatech.models.Margin;
-import com.zerodhatech.models.MarginCalculationParams;
-import com.zerodhatech.models.OrderParams;
+import com.zerodhatech.models.*;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -17,10 +14,7 @@ import java.nio.ByteBuffer;
 import java.time.ZoneId;
 import java.time.ZonedDateTime;
 import java.time.format.DateTimeFormatter;
-import java.util.ArrayList;
-import java.util.Base64;
-import java.util.List;
-import java.util.UUID;
+import java.util.*;
 
 public class StrategyUtil {
 
@@ -93,6 +87,57 @@ public class StrategyUtil {
             return false;
         }
         return true;
+    }
+    public static Map<String, LTPQuote> getLTP(String[] instrumentKeys, KiteConnect kiteConnect) throws RuntimeException {
+        try {
+            return kiteConnect.getLTP(instrumentKeys);
+        } catch (IOException | KiteException e) {
+            logger.error("LTP not available for some tokens, possible API limit hit");
+            throw new RuntimeException(e);
+        }
+    }
+    public static Map<String, Quote> getQuote(String[] instrumentKeys, KiteConnect kiteConnect) throws RuntimeException {
+        try {
+            return kiteConnect.getQuote(instrumentKeys);
+        } catch (IOException | KiteException e) {
+            logger.error("Quote not available for some tokens, possible API limit hit");
+            throw new RuntimeException(e);
+        }
+    }
+    public static String getInstrumentKey(Instrument inst) {
+        return inst.exchange + ":" + inst.tradingsymbol;
+    }
+    public static String removeExchange(String key) {
+        String[] parts = key.split(":");
+        String symbol = parts.length > 1 ? parts[1] : key;
+        if(symbol.equals("NIFTY 50")) return "NIFTY"; // no better idea yet!
+        return symbol;
+    }
+    public static Instrument[] findInstruments(List<Instrument> instruments, String onlySymbol, double open) {
+        Instrument[] ans = new Instrument[2];
+        Long strike1 = Long.MIN_VALUE, strike2 = Long.MAX_VALUE;
+        for(Instrument inst : instruments) {
+            if(inst.strike.equals("0")) continue; // FUT
+            Long curr = Long.parseLong(inst.strike);
+            if(curr < open) {
+                strike1 = curr;
+            } else {
+                strike2 = curr;
+                break;
+            }
+        }
+        Long reqdStrike;
+        if(open - strike1 > strike2 - open) reqdStrike = strike2;
+        else reqdStrike = strike1;
+        int ind = 0;
+        for(Instrument inst : instruments) {
+            if(inst.strike.equals("0")) continue; // FUT
+            if(Long.parseLong(inst.strike) == reqdStrike) {
+                ans[ind++] = inst;
+            }
+            if(ind == 2) break;
+        }
+        return ans;
     }
 
     private static byte[] asByteArray(UUID uuid) {
