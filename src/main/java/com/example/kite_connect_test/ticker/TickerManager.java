@@ -51,9 +51,6 @@ public class TickerManager {
         ticker.setOnOrderUpdateListener(order -> {
             logger.info("Order update received: {} - Status: {}", order.orderId, order.status);
             orderUpdates.offer(order);
-            for(TickListener listener : listeners) {
-                listener.onOrderUpdate(order);
-            }
         });
 
         ticker.setTryReconnection(true);
@@ -75,7 +72,6 @@ public class TickerManager {
                     }
                 } catch (InterruptedException e) {
                     Thread.currentThread().interrupt();
-                    System.err.println("Order processor interrupted, exiting...");
                     break;
                 }
             }

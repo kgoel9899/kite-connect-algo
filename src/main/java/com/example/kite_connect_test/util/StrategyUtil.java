@@ -14,6 +14,7 @@ import java.nio.ByteBuffer;
 import java.time.ZoneId;
 import java.time.ZonedDateTime;
 import java.time.format.DateTimeFormatter;
+import java.time.temporal.ChronoUnit;
 import java.util.*;
 
 public class StrategyUtil {
@@ -113,7 +114,7 @@ public class StrategyUtil {
         if(symbol.equals("NIFTY 50")) return "NIFTY"; // no better idea yet!
         return symbol;
     }
-    public static Instrument[] findInstruments(List<Instrument> instruments, String onlySymbol, double open) {
+    public static Instrument[] findAtmInstruments(List<Instrument> instruments, String onlySymbol, double open) {
         Instrument[] ans = new Instrument[2];
         Long strike1 = Long.MIN_VALUE, strike2 = Long.MAX_VALUE;
         for(Instrument inst : instruments) {
@@ -138,6 +139,17 @@ public class StrategyUtil {
             if(ind == 2) break;
         }
         return ans;
+    }
+    public static HistoricalData getPreviousCandle(KiteConnect kiteConnect, long token, int duration) throws IOException, KiteException {
+        ZonedDateTime now = ZonedDateTime.now(ZoneId.of("Asia/Kolkata")).truncatedTo(ChronoUnit.MINUTES);
+        ZonedDateTime from = now.minusMinutes(duration);
+        return kiteConnect.getHistoricalData(
+                Date.from(from.toInstant()),
+                Date.from(now.toInstant()),
+                String.valueOf(token),
+                duration == 1 ? "minute" : "3minute",
+                false, true
+        );
     }
 
     private static byte[] asByteArray(UUID uuid) {

@@ -30,6 +30,7 @@ import java.nio.file.StandardOpenOption;
 import java.time.Duration;
 import java.time.ZoneId;
 import java.time.ZonedDateTime;
+import java.time.format.DateTimeFormatter;
 import java.time.temporal.ChronoUnit;
 import java.util.*;
 import java.util.concurrent.*;
@@ -583,7 +584,8 @@ public class NiftyStrategyService implements TickListener {
                         if((order.transactionType.equals("BUY") && leg.getBuysell().equals("SELL")) ||
                                 (order.transactionType.equals("SELL") && leg.getBuysell().equals("BUY"))) {
                             // this was the exit of the leg, just update the db
-                            logger.info("Leg {} of trade {} manually exited on the Kite app, updated the DB.", leg.getSymbol(), trade.getTradeId());
+                            logger.info("Leg {} of trade {} manually exited on the Kite app, updating the DB.", leg.getSymbol(), trade.getTradeId());
+                            leg.setExitPrice(Double.valueOf(order.price));
                             updateTradeAfterLegExited(trade, leg);
                             done = true;
                             break;
@@ -640,57 +642,39 @@ public class NiftyStrategyService implements TickListener {
     }
 
     private void logData(String key, int duration) throws IOException, KiteException {
-        ZonedDateTime now = ZonedDateTime.now(ZoneId.of("Asia/Kolkata")).truncatedTo(ChronoUnit.MINUTES);
-        ZonedDateTime interval = now.minusMinutes(duration);
-        HistoricalData data = kiteConnect.getHistoricalData(
-                Date.from(interval.toInstant()),
-                Date.from(interval.toInstant()),
-                String.valueOf(symbolToToken.get(key)),
-                duration == 1 ? "minute" : "3minute",
-                false, true
-        );
-        if (data.timeStamp != null) {
-            // we are in market hours
-            double open = data.open;
-            String onlySymbol = StrategyUtil.removeExchange(key);
-            Instrument[] atm = StrategyUtil.findInstruments(nameToOptions.get(onlySymbol), onlySymbol, open);
-            if(atm[0] == null) {
-                logger.error("No instrument found for the key {}, not logging any data", key);
-                return;
+        HistoricalData prev = StrategyUtil.getPreviousCandle(kiteConnect, symbolToToken.get(key), duration);
+        if(prev.dataArrayList.isEmpty()) {
+            logger.error("Candle data came out to be empty for the key {}, returning without logging", key);
+            return;
+        }
+        HistoricalData data = prev.dataArrayList.get(0);
+        double open = data.open;
+        String onlySymbol = StrategyUtil.removeExchange(key);
+        Instrument[] atm = StrategyUtil.findAtmInstruments(nameToOptions.get(onlySymbol), onlySymbol, open);
+        if(atm[0] == null) {
+            logger.error("No instrument found for the key {}, not logging any data", key);
+            return;
+        }
+        String opKey1 = StrategyUtil.getInstrumentKey(atm[0]);
+        HistoricalData op1 = StrategyUtil.getPreviousCandle(kiteConnect, symbolToToken.get(opKey1), duration);
+        String opKey2 = StrategyUtil.getInstrumentKey(atm[1]);
+        HistoricalData op2 = StrategyUtil.getPreviousCandle(kiteConnect, symbolToToken.get(opKey2), duration);
+        Path path = Paths.get("data.csv");
+        boolean exists = Files.exists(path);
+        try (BufferedWriter writer = Files.newBufferedWriter(
+                path, StandardOpenOption.CREATE, StandardOpenOption.APPEND)) {
+            if (!exists) {
+                writer.write("symbol,timestamp,open,high,low,close,op1,open,high,low,close,volume,oi,op2,open,high,low,close,volume,oi\n");
             }
-            String opKey1 = StrategyUtil.getInstrumentKey(atm[0]);
-            String opKey2 = StrategyUtil.getInstrumentKey(atm[1]);
-            HistoricalData op1 = kiteConnect.getHistoricalData(
-                    Date.from(interval.toInstant()),
-                    Date.from(interval.toInstant()),
-                    String.valueOf(symbolToToken.get(opKey1)),
-                    duration == 1 ? "minute" : "3minute",
-                    false, true
+            String line = String.format(
+                    "%s,%s,%.2f,%.2f,%.2f,%.2f,%s,%.2f,%.2f,%.2f,%.2f,%d,%d,%s,%.2f,%.2f,%.2f,%.2f,%d,%d",
+                    key, data.timeStamp, data.open, data.high, data.low, data.close,
+                    opKey1, op1.open, op1.high, op1.low, op1.close, op1.volume, op1.oi,
+                    opKey2, op2.open, op2.high, op2.low, op2.close, op2.volume, op2.oi
             );
-            HistoricalData op2 = kiteConnect.getHistoricalData(
-                    Date.from(interval.toInstant()),
-                    Date.from(interval.toInstant()),
-                    String.valueOf(symbolToToken.get(opKey2)),
-                    duration == 1 ? "minute" : "3minute",
-                    false, true
-            );
-            Path path = Paths.get("data.csv");
-            boolean exists = Files.exists(path);
-            try (BufferedWriter writer = Files.newBufferedWriter(
-                    path, StandardOpenOption.CREATE, StandardOpenOption.APPEND)) {
-                if (!exists) {
-                    writer.write("symbol,timestamp,open,high,low,close,op1,open,high,low,close,volume,oi,op2,open,high,low,close,volume,oi\n");
-                }
-                String line = String.format(
-                        "%s,%s,%.2f,%.2f,%.2f,%.2f,%s,%.2f,%.2f,%.2f,%.2f,%d,%d,%s,%.2f,%.2f,%.2f,%.2f,%d,%d",
-                        key, data.timeStamp, data.open, data.high, data.low, data.close,
-                        opKey1, op1.open, op1.high, op1.low, op1.close, op1.volume, op1.oi,
-                        opKey2, op2.open, op2.high, op2.low, op2.close, op2.volume, op2.oi
-                );
-                writer.write(line + "\n");
-            } catch (Exception e) {
-                logger.error("Failed to log for the symbol: {}", e.getStackTrace());
-            }
+            writer.write(line + "\n");
+        } catch (Exception e) {
+            logger.error("Failed to log for the symbol: {}", e.getStackTrace());
         }
     }
 
@@ -724,8 +708,6 @@ public class NiftyStrategyService implements TickListener {
 
     @Scheduled(cron = "10 */3 9-23 * * MON-SUN") // Every 3 mins at 10 sec
     public void runEvery3MinAndFetchLast3Candles() {
-        ZonedDateTime now = ZonedDateTime.now(ZoneId.of("Asia/Kolkata")).truncatedTo(ChronoUnit.MINUTES);
-        ZonedDateTime interval = now.minusMinutes(3);
         String[] keys = new String[fnoStocksInsts.size()];
         int ind = 0;
         for (Instrument inst : fnoStocksInsts) {
@@ -738,33 +720,19 @@ public class NiftyStrategyService implements TickListener {
             for(String key : quotes.keySet()) {
                 Quote q = quotes.get(key);
                 if(q.lastPrice == q.upperCircuitLimit || q.lastPrice == q.lowerCircuitLimit) {
-                    HistoricalData data = kiteConnect.getHistoricalData(
-                            Date.from(interval.toInstant()),
-                            Date.from(interval.toInstant()),
-                            String.valueOf(symbolToToken.get(key)),
-                            "3minute",
-                            false, true
-                    );
-                    if(data.timeStamp != null) {
-                        if(data.open == data.close && data.open == data.high && data.open == data.low) {
-                            // in circuit for the past 3 minutes
-                            oneMinuteLogInsts.put(key, new Date());
-                            logData(key, 3);
-                        }
+                    HistoricalData prev = StrategyUtil.getPreviousCandle(kiteConnect, symbolToToken.get(key), 3);
+                    logger.error("Candle data came out to be empty for the stock key {}, returning without logging", key);
+                    HistoricalData data = prev.dataArrayList.get(0);
+                    if(data.open == data.close && data.open == data.high && data.open == data.low) {
+                        // in circuit for the past 3 minutes
+                        oneMinuteLogInsts.put(key, new Date());
+                        logData(key, 3);
                     }
                 }
             }
         } catch (Exception | KiteException e) {
             logger.error("Error checking for stocks' upper/lower circuits. {}", e.getStackTrace());
         }
-
-//            HistoricalData data = kiteConnect.getHistoricalData(
-//                    Date.from(interval.toInstant()),
-//                    Date.from(interval.toInstant()),
-//                    String.valueOf(symbolToToken.get(key)),
-//                    "3minute",
-//                    false, true
-//            );
     }
 
     public List<ServerTradeDto> getAllTrades() {
