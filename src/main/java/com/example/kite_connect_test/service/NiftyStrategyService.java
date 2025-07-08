@@ -656,9 +656,19 @@ public class NiftyStrategyService implements TickListener {
             return;
         }
         String opKey1 = StrategyUtil.getInstrumentKey(atm[0]);
-        HistoricalData op1 = StrategyUtil.getPreviousCandle(kiteConnect, symbolToToken.get(opKey1), duration);
+        HistoricalData opData1 = StrategyUtil.getPreviousCandle(kiteConnect, symbolToToken.get(opKey1), duration);
+        if(opData1.dataArrayList.isEmpty()) {
+            logger.error("Option data came out to be empty for the key {} and option {}, returning without logging", key, opKey1);
+            return;
+        }
+        HistoricalData op1 = opData1.dataArrayList.get(0);
         String opKey2 = StrategyUtil.getInstrumentKey(atm[1]);
-        HistoricalData op2 = StrategyUtil.getPreviousCandle(kiteConnect, symbolToToken.get(opKey2), duration);
+        HistoricalData opData2 = StrategyUtil.getPreviousCandle(kiteConnect, symbolToToken.get(opKey2), duration);
+        if(opData2.dataArrayList.isEmpty()) {
+            logger.error("Option data came out to be empty for the key {} and option {}, returning without logging", key, opKey2);
+            return;
+        }
+        HistoricalData op2 = opData2.dataArrayList.get(0);
         Path path = Paths.get("data.csv");
         boolean exists = Files.exists(path);
         try (BufferedWriter writer = Files.newBufferedWriter(
@@ -697,7 +707,7 @@ public class NiftyStrategyService implements TickListener {
                 Date start = entry.getValue();
                 long minutesPassed = Duration.between(start.toInstant(), now.toInstant()).toMinutes();
                 if (minutesPassed >= 30) {
-                    logger.info("30 minutes have passed for {}, won't be tracking now", key);
+                    logger.info("30 minutes have passed for the stock {}, won't be tracking now", key);
                     it.remove();
                 }
             }
@@ -712,7 +722,10 @@ public class NiftyStrategyService implements TickListener {
         int ind = 0;
         for (Instrument inst : fnoStocksInsts) {
             String key = StrategyUtil.getInstrumentKey(inst);
-            if(oneMinuteLogInsts.containsKey(key)) continue;
+            if(oneMinuteLogInsts.containsKey(key)) {
+                logger.info("Skipping {} symbol for 3 minute circuit tracking as it is already being tracked every 1 minute.", key);
+                continue;
+            }
             keys[ind++] = key;
         }
         try {
@@ -721,10 +734,14 @@ public class NiftyStrategyService implements TickListener {
                 Quote q = quotes.get(key);
                 if(q.lastPrice == q.upperCircuitLimit || q.lastPrice == q.lowerCircuitLimit) {
                     HistoricalData prev = StrategyUtil.getPreviousCandle(kiteConnect, symbolToToken.get(key), 3);
-                    logger.error("Candle data came out to be empty for the stock key {}, returning without logging", key);
+                    if(prev.dataArrayList.isEmpty()) {
+                        logger.error("Candle data came out to be empty for the stock in circuit, key {}, continuing without logging", key);
+                        continue;
+                    }
                     HistoricalData data = prev.dataArrayList.get(0);
                     if(data.open == data.close && data.open == data.high && data.open == data.low) {
                         // in circuit for the past 3 minutes
+                        logger.info("Added stock {} in circuit for 1 minute tracking", key);
                         oneMinuteLogInsts.put(key, new Date());
                         logData(key, 3);
                     }
