@@ -28,10 +28,6 @@ import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.nio.file.StandardOpenOption;
 import java.time.Duration;
-import java.time.ZoneId;
-import java.time.ZonedDateTime;
-import java.time.format.DateTimeFormatter;
-import java.time.temporal.ChronoUnit;
 import java.util.*;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -57,6 +53,7 @@ public class NiftyStrategyService implements TickListener {
     private final Set<Instrument> fnoStocksInsts = new HashSet<>();
     private final Map<String, List<Instrument>> nameToOptions = new HashMap<>();
     private final Map<String, Date> oneMinuteLogInsts = new HashMap<>();
+    private final Map<String, Date> circuitStockInsts = new HashMap<>();
     private final AtomicBoolean isLtpUpdating = new AtomicBoolean(false);
     private final AtomicBoolean suppressSlCheck = new AtomicBoolean(false);
 
@@ -642,49 +639,53 @@ public class NiftyStrategyService implements TickListener {
     }
 
     private void logData(String key, int duration) throws IOException, KiteException {
-        HistoricalData prev = StrategyUtil.getPreviousCandle(kiteConnect, symbolToToken.get(key), duration);
-        if(prev.dataArrayList.isEmpty()) {
-            logger.error("Candle data came out to be empty for the key {}, returning without logging", key);
-            return;
-        }
-        HistoricalData data = prev.dataArrayList.get(0);
-        double open = data.open;
-        String onlySymbol = StrategyUtil.removeExchange(key);
-        Instrument[] atm = StrategyUtil.findAtmInstruments(nameToOptions.get(onlySymbol), onlySymbol, open);
-        if(atm[0] == null) {
-            logger.error("No instrument found for the key {}, not logging any data", key);
-            return;
-        }
-        String opKey1 = StrategyUtil.getInstrumentKey(atm[0]);
-        HistoricalData opData1 = StrategyUtil.getPreviousCandle(kiteConnect, symbolToToken.get(opKey1), duration);
-        if(opData1.dataArrayList.isEmpty()) {
-            logger.error("Option data came out to be empty for the key {} and option {}, returning without logging", key, opKey1);
-            return;
-        }
-        HistoricalData op1 = opData1.dataArrayList.get(0);
-        String opKey2 = StrategyUtil.getInstrumentKey(atm[1]);
-        HistoricalData opData2 = StrategyUtil.getPreviousCandle(kiteConnect, symbolToToken.get(opKey2), duration);
-        if(opData2.dataArrayList.isEmpty()) {
-            logger.error("Option data came out to be empty for the key {} and option {}, returning without logging", key, opKey2);
-            return;
-        }
-        HistoricalData op2 = opData2.dataArrayList.get(0);
-        Path path = Paths.get("data.csv");
-        boolean exists = Files.exists(path);
-        try (BufferedWriter writer = Files.newBufferedWriter(
-                path, StandardOpenOption.CREATE, StandardOpenOption.APPEND)) {
-            if (!exists) {
-                writer.write("symbol,timestamp,open,high,low,close,op1,open,high,low,close,volume,oi,op2,open,high,low,close,volume,oi\n");
+        for(int min=0;min<duration;min++) {
+            int start = duration - min;
+            int end = start - 1;
+            HistoricalData prev = StrategyUtil.getPreviousCandle(kiteConnect, symbolToToken.get(key), start, end);
+            if (prev.dataArrayList.isEmpty()) {
+                logger.error("Candle data came out to be empty for the key {}, returning without logging", key);
+                return;
             }
-            String line = String.format(
-                    "%s,%s,%.2f,%.2f,%.2f,%.2f,%s,%.2f,%.2f,%.2f,%.2f,%d,%d,%s,%.2f,%.2f,%.2f,%.2f,%d,%d",
-                    key, data.timeStamp, data.open, data.high, data.low, data.close,
-                    opKey1, op1.open, op1.high, op1.low, op1.close, op1.volume, op1.oi,
-                    opKey2, op2.open, op2.high, op2.low, op2.close, op2.volume, op2.oi
-            );
-            writer.write(line + "\n");
-        } catch (Exception e) {
-            logger.error("Failed to log for the symbol: {}", e.getStackTrace());
+            HistoricalData data = prev.dataArrayList.get(0);
+            double open = data.open;
+            String onlySymbol = StrategyUtil.removeExchange(key);
+            Instrument[] atm = StrategyUtil.findAtmInstruments(nameToOptions.get(onlySymbol), onlySymbol, open);
+            if (atm[0] == null) {
+                logger.error("No instrument found for the key {}, not logging any data", key);
+                return;
+            }
+            String opKey1 = StrategyUtil.getInstrumentKey(atm[0]);
+            HistoricalData opData1 = StrategyUtil.getPreviousCandle(kiteConnect, symbolToToken.get(opKey1), start, end);
+            if (opData1.dataArrayList.isEmpty()) {
+                logger.error("Option data came out to be empty for the key {} and option {}, returning without logging", key, opKey1);
+                return;
+            }
+            HistoricalData op1 = opData1.dataArrayList.get(0);
+            String opKey2 = StrategyUtil.getInstrumentKey(atm[1]);
+            HistoricalData opData2 = StrategyUtil.getPreviousCandle(kiteConnect, symbolToToken.get(opKey2), start, end);
+            if (opData2.dataArrayList.isEmpty()) {
+                logger.error("Option data came out to be empty for the key {} and option {}, returning without logging", key, opKey2);
+                return;
+            }
+            HistoricalData op2 = opData2.dataArrayList.get(0);
+            Path path = Paths.get("data.csv");
+            boolean exists = Files.exists(path);
+            try (BufferedWriter writer = Files.newBufferedWriter(
+                    path, StandardOpenOption.CREATE, StandardOpenOption.APPEND)) {
+                if (!exists) {
+                    writer.write("symbol,timestamp,open,high,low,close,op1,open,high,low,close,volume,oi,op2,open,high,low,close,volume,oi\n");
+                }
+                String line = String.format(
+                        "%s,%s,%.2f,%.2f,%.2f,%.2f,%s,%.2f,%.2f,%.2f,%.2f,%d,%d,%s,%.2f,%.2f,%.2f,%.2f,%d,%d",
+                        key, data.timeStamp, data.open, data.high, data.low, data.close,
+                        opKey1, op1.open, op1.high, op1.low, op1.close, op1.volume, op1.oi,
+                        opKey2, op2.open, op2.high, op2.low, op2.close, op2.volume, op2.oi
+                );
+                writer.write(line + "\n");
+            } catch (Exception e) {
+                logger.error("Failed to log for the symbol: {}", e.getStackTrace());
+            }
         }
     }
 
@@ -733,7 +734,7 @@ public class NiftyStrategyService implements TickListener {
             for(String key : quotes.keySet()) {
                 Quote q = quotes.get(key);
                 if(q.lastPrice == q.upperCircuitLimit || q.lastPrice == q.lowerCircuitLimit) {
-                    HistoricalData prev = StrategyUtil.getPreviousCandle(kiteConnect, symbolToToken.get(key), 3);
+                    HistoricalData prev = StrategyUtil.getPreviousCandle(kiteConnect, symbolToToken.get(key), 3, 0);
                     if(prev.dataArrayList.isEmpty()) {
                         logger.error("Candle data came out to be empty for the stock in circuit, key {}, continuing without logging", key);
                         continue;
@@ -741,8 +742,15 @@ public class NiftyStrategyService implements TickListener {
                     HistoricalData data = prev.dataArrayList.get(0);
                     if(data.open == data.close && data.open == data.high && data.open == data.low) {
                         // in circuit for the past 3 minutes
+                        logger.info("Stock {} is in circuit for the last 3 minutes.", key);
+                        circuitStockInsts.put(key, new Date());
+                    }
+                } else {
+                    // if the stock was in circuit for the last 3 minutes and has broken the limit in the current 3 minutes, log 1 minute data
+                    if(circuitStockInsts.containsKey(key)) {
                         logger.info("Added stock {} in circuit for 1 minute tracking", key);
                         oneMinuteLogInsts.put(key, new Date());
+                        circuitStockInsts.remove(key);
                         logData(key, 3);
                     }
                 }

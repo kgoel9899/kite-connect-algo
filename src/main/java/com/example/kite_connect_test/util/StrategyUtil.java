@@ -140,12 +140,14 @@ public class StrategyUtil {
         }
         return ans;
     }
-    public static HistoricalData getPreviousCandle(KiteConnect kiteConnect, long token, int duration) throws IOException, KiteException {
+    public static HistoricalData getPreviousCandle(KiteConnect kiteConnect, long token, int fromMinus, int toMinus) throws IOException, KiteException {
         ZonedDateTime now = ZonedDateTime.now(ZoneId.of("Asia/Kolkata")).truncatedTo(ChronoUnit.MINUTES);
-        ZonedDateTime from = now.minusMinutes(duration);
+        ZonedDateTime from = now.minusMinutes(fromMinus);
+        ZonedDateTime to = now.minusMinutes(toMinus);
+        int duration = fromMinus - toMinus;
         return kiteConnect.getHistoricalData(
                 Date.from(from.toInstant()),
-                Date.from(now.toInstant()),
+                Date.from(to.toInstant()),
                 String.valueOf(token),
                 duration == 1 ? "minute" : "3minute",
                 false, true
