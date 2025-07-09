@@ -275,7 +275,7 @@ public class NiftyStrategyService implements TickListener {
     }
 
     // Sample scheduled entry: at 9:30AM on weekdays, start a new trade.
-    @Scheduled(cron = "0 30 9 * * MON-FRI", zone = "Asia/Kolkata")
+//    @Scheduled(cron = "0 30 9 * * MON-FRI", zone = "Asia/Kolkata")
     public void executeStrategy() {
         try {
             kiteConnect.getProfile();
