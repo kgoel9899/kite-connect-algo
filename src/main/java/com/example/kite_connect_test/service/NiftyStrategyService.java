@@ -689,7 +689,7 @@ public class NiftyStrategyService implements TickListener {
         }
     }
 
-    @Scheduled(cron = "5 * 9-23 * * MON-SUN")
+    @Scheduled(cron = "5 * 9-23 * * MON-SUN", zone = "Asia/Kolkata")
     public void logIndexAndOptionCandles() {
         String[] keys = new String[]{"NSE:NIFTY 50", "BSE:SENSEX"};
         try {
@@ -717,7 +717,7 @@ public class NiftyStrategyService implements TickListener {
         }
     }
 
-    @Scheduled(cron = "10 */3 9-23 * * MON-SUN") // Every 3 mins at 10 sec
+    @Scheduled(cron = "10 */3 9-23 * * MON-SUN", zone = "Asia/Kolkata") // Every 3 mins at 10 sec
     public void runEvery3MinAndFetchLast3Candles() {
         String[] keys = new String[fnoStocksInsts.size()];
         int ind = 0;
