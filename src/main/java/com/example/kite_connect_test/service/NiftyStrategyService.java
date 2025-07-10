@@ -574,6 +574,7 @@ public class NiftyStrategyService implements TickListener {
             // only for orders placed manually on kite app
             List<TradeItem> trades = new ArrayList<>(activeTrades.values());
             for(TradeItem trade : trades) {
+                if(!trade.getReal()) continue;
                 boolean done = false;
                 for(LegItem leg : trade.getLegs()) {
                     if(leg.getExitPrice() != null) continue;
