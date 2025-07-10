@@ -82,7 +82,12 @@ public class KiteController {
 
     @GetMapping("/trades")
     public List<ServerTradeDto> getAllTrades() {
-         return strategyService.getAllTrades();
+         return strategyService.getAllTrades(false);
+    }
+
+    @GetMapping("/refreshDbTrades")
+    public List<ServerTradeDto> getAllTradesRefreshed() {
+        return strategyService.getAllTrades(true);
     }
 
     @PostMapping("/set-token")

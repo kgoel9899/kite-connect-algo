@@ -163,7 +163,10 @@
 <!-- Trade History -->
 <div class="container" style="margin-top: 20px;">
     <div class="panel" style="flex: 2;">
-        <h2>Trade History</h2>
+        <h2>
+            Trade History
+            <span class="refresh-icon" onclick="refreshAllTrades()" title="Refresh All Trades">🔄</span>
+        </h2>
         <div>
             <table id="tradeLog">
                 <thead>
@@ -480,6 +483,23 @@
         trades.forEach(updateTradeTable);
       } catch (err) {
       }
+    }
+
+    function refreshAllTrades() {
+      fetch('/api/strategy/refreshDbTrades')
+        .then(res => {
+          if (!res.ok) {
+            alert("Failed to fetch trades from DB.");
+            throw new Error(`HTTP ${res.status}`);
+          }
+          return res.json();
+        })
+        .then(trades => {
+          trades.forEach(updateTradeTable);
+        })
+        .catch(err => {
+          alert("Error refreshing trades.");
+        });
     }
 
     function setRequestToken() {

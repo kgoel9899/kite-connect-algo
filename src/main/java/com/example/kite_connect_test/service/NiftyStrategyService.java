@@ -761,8 +761,9 @@ public class NiftyStrategyService implements TickListener {
         }
     }
 
-    public List<ServerTradeDto> getAllTrades() {
-        if(activeTrades.isEmpty()) {
+    public List<ServerTradeDto> getAllTrades(boolean shouldClear) {
+        if(shouldClear || activeTrades.isEmpty()) {
+            if(shouldClear) logger.info("Refreshing entire trade table by fetching the data from DB again. (Possibly used because some field was manually changed in the DB.)");
             activeTrades.clear();
             List<TradeItem> trades = dynamoDbService.getAllTrades();
             for (TradeItem trade : trades) {
