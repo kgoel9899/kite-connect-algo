@@ -582,7 +582,7 @@ public class NiftyStrategyService implements TickListener {
                                 (order.transactionType.equals("SELL") && leg.getBuysell().equals("BUY"))) {
                             // this was the exit of the leg, just update the db
                             logger.info("Leg {} of trade {} manually exited on the Kite app, updating the DB.", leg.getSymbol(), trade.getTradeId());
-                            leg.setExitPrice(Double.valueOf(order.price));
+                            leg.setExitPrice(Double.valueOf(order.averagePrice));
                             updateTradeAfterLegExited(trade, leg);
                             done = true;
                             break;
