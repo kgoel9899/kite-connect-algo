@@ -11,6 +11,7 @@ import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
 import java.nio.ByteBuffer;
+import java.text.SimpleDateFormat;
 import java.time.ZoneId;
 import java.time.ZonedDateTime;
 import java.time.format.DateTimeFormatter;
@@ -142,12 +143,25 @@ public class StrategyUtil {
     }
     public static HistoricalData getPreviousCandle(KiteConnect kiteConnect, long token, int fromMinus, int toMinus) throws IOException, KiteException {
         ZonedDateTime now = ZonedDateTime.now(ZoneId.of("Asia/Kolkata")).truncatedTo(ChronoUnit.MINUTES);
-        ZonedDateTime from = now.minusMinutes(fromMinus);
-        ZonedDateTime to = now.minusMinutes(toMinus);
+        ZonedDateTime from = now.minusMinutes(fromMinus); // IST
+        ZonedDateTime to = now.minusMinutes(toMinus); // IST
         int duration = fromMinus - toMinus;
+        DateTimeFormatter formatter = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
+        String fromDateStr = from.format(formatter); // IST
+        String toDateStr = to.format(formatter); // IST
+        SimpleDateFormat sdf = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss");
+        Date fromDate; // IST
+        Date toDate; // IST
+        try {
+            fromDate = sdf.parse(fromDateStr);
+            toDate = sdf.parse(toDateStr);
+        } catch(Exception e) {
+            logger.error("Failed to parse the Date for candle information. From - {}, To - {}", fromDateStr, toDateStr);
+            return new HistoricalData();
+        }
         return kiteConnect.getHistoricalData(
-                Date.from(from.toInstant()),
-                Date.from(to.toInstant()),
+                fromDate,
+                toDate,
                 String.valueOf(token),
                 duration == 1 ? "minute" : "3minute",
                 false, true
