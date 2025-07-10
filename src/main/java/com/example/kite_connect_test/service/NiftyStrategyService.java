@@ -54,6 +54,7 @@ public class NiftyStrategyService implements TickListener {
     private final Map<String, List<Instrument>> nameToOptions = new HashMap<>();
     private final Map<String, Date> oneMinuteLogInsts = new HashMap<>();
     private final Map<String, Date> circuitStockInsts = new HashMap<>();
+    private final List<String> indexLogStrikes = new ArrayList<>();
     private final AtomicBoolean isLtpUpdating = new AtomicBoolean(false);
     private final AtomicBoolean suppressSlCheck = new AtomicBoolean(false);
 
@@ -90,16 +91,25 @@ public class NiftyStrategyService implements TickListener {
                     if(inst.name.contains("NIFTY") || inst.name.contains("SENSEX") || inst.name.contains("BANKEX")) continue;
                     fnoStocks.add(inst.name);
                 }
-                // sort by expiry and strike
                 for (Map.Entry<String, List<Instrument>> entry : nameToOptions.entrySet()) {
                     List<Instrument> sorted = entry.getValue().stream()
                             .sorted(
                                     Comparator.comparing(Instrument::getExpiry)
                                             .thenComparing(Instrument::getStrike)
+                                            .thenComparing(instrument -> {
+                                                String type = instrument.instrument_type;
+                                                return switch (type) {
+                                                    case "PE" -> 0;
+                                                    case "CE" -> 1;
+                                                    case "FUT" -> 2;
+                                                    default -> 3; // unknown types go last
+                                                };
+                                            })
                             )
                             .collect(Collectors.toList());
                     entry.setValue(sorted);
                 }
+
                 allFnoInstruments.clear();
                 List<Instrument> nseStocks = kiteConnect.getInstruments("NSE");
                 List<Instrument> bseStocks = kiteConnect.getInstruments("BSE");
@@ -279,7 +289,7 @@ public class NiftyStrategyService implements TickListener {
     public void executeStrategy() {
         try {
             kiteConnect.getProfile();
-            double niftySpot = getNiftySpotPrice();
+            double niftySpot = getSpotPrice("NSE:NIFTY 50");
             int atmStrike = (int) (Math.round(niftySpot / 50) * 50);
             TradeItem trade = new TradeItem();
             trade.setTradeId(StrategyUtil.generateShortUuid());
@@ -339,8 +349,7 @@ public class NiftyStrategyService implements TickListener {
         }
     }
 
-    private double getNiftySpotPrice() {
-        String instrumentKey = "NSE:NIFTY 50";
+    private double getSpotPrice(String instrumentKey) throws RuntimeException {
         return StrategyUtil.getLTP(new String[]{instrumentKey}, kiteConnect).get(instrumentKey).lastPrice;
     }
 
@@ -649,39 +658,16 @@ public class NiftyStrategyService implements TickListener {
                 return;
             }
             HistoricalData data = prev.dataArrayList.get(0);
-            double open = data.open;
-            String onlySymbol = StrategyUtil.removeExchange(key);
-            Instrument[] atm = StrategyUtil.findAtmInstruments(nameToOptions.get(onlySymbol), onlySymbol, open);
-            if (atm[0] == null) {
-                logger.error("No instrument found for the key {}, not logging any data", key);
-                return;
-            }
-            String opKey1 = StrategyUtil.getInstrumentKey(atm[0]);
-            HistoricalData opData1 = StrategyUtil.getPreviousCandle(kiteConnect, symbolToToken.get(opKey1), start, end);
-            if (opData1.dataArrayList.isEmpty()) {
-                logger.error("Option data came out to be empty for the key {} and option {}, returning without logging", key, opKey1);
-                return;
-            }
-            HistoricalData op1 = opData1.dataArrayList.get(0);
-            String opKey2 = StrategyUtil.getInstrumentKey(atm[1]);
-            HistoricalData opData2 = StrategyUtil.getPreviousCandle(kiteConnect, symbolToToken.get(opKey2), start, end);
-            if (opData2.dataArrayList.isEmpty()) {
-                logger.error("Option data came out to be empty for the key {} and option {}, returning without logging", key, opKey2);
-                return;
-            }
-            HistoricalData op2 = opData2.dataArrayList.get(0);
             Path path = Paths.get("data.csv");
             boolean exists = Files.exists(path);
             try (BufferedWriter writer = Files.newBufferedWriter(
                     path, StandardOpenOption.CREATE, StandardOpenOption.APPEND)) {
                 if (!exists) {
-                    writer.write("symbol,timestamp,open,high,low,close,op1,open,high,low,close,volume,oi,op2,open,high,low,close,volume,oi\n");
+                    writer.write("symbol,timestamp,open,high,low,close,volume,oi\n");
                 }
                 String line = String.format(
-                        "%s,%s,%.2f,%.2f,%.2f,%.2f,%s,%.2f,%.2f,%.2f,%.2f,%d,%d,%s,%.2f,%.2f,%.2f,%.2f,%d,%d",
-                        key, data.timeStamp, data.open, data.high, data.low, data.close,
-                        opKey1, op1.open, op1.high, op1.low, op1.close, op1.volume, op1.oi,
-                        opKey2, op2.open, op2.high, op2.low, op2.close, op2.volume, op2.oi
+                        "%s,%s,%.2f,%.2f,%.2f,%.2f,%d,%d",
+                        key, data.timeStamp, data.open, data.high, data.low, data.close, data.volume, data.oi
                 );
                 writer.write(line + "\n");
             } catch (Exception e) {
@@ -690,18 +676,42 @@ public class NiftyStrategyService implements TickListener {
         }
     }
 
-    @Scheduled(cron = "5 * 9-23 * * MON-SUN", zone = "Asia/Kolkata")
-    public void logIndexAndOptionCandles() {
-        String[] keys = new String[]{"NSE:NIFTY 50", "BSE:SENSEX"};
-        try {
-            for (String key : keys) {
+    // to prevent rate limit
+    void logDataWithADelay(List<String> keys) {
+        ScheduledExecutorService scheduler = Executors.newSingleThreadScheduledExecutor();
+        final int[] index = {0};
+        scheduler.scheduleAtFixedRate(() -> {
+            String key = keys.get(index[0]);
+            try {
                 logData(key, 1);
+                index[0]++;
+                if (index[0] >= keys.size()) {
+                    scheduler.shutdown(); // stop after last key
+                }
+            } catch (IOException | KiteException e) {
+                logger.error("Logging failed for the key {}, stopping scheduler", key);
+                scheduler.shutdown();
             }
-            for(String stockKey : oneMinuteLogInsts.keySet()) {
-                logData(stockKey, 1);
+        }, 0, 150, TimeUnit.MILLISECONDS);
+    }
+
+    @Scheduled(cron = "4 16-59 9 * * MON-SUN", zone = "Asia/Kolkata")
+    @Scheduled(cron = "4 * 10-23 * * MON-SUN", zone = "Asia/Kolkata")
+    public void logIndexAndOptionCandles() {
+        try {
+            String[] keys = new String[]{"NSE:NIFTY 50", "BSE:SENSEX"};
+            if (indexLogStrikes.isEmpty()) {
+                for (String key : keys) {
+                    indexLogStrikes.add(key);
+                    indexLogStrikes.addAll(StrategyUtil.find5StrikesInstruments(nameToOptions.get(StrategyUtil.removeExchange(key)), getSpotPrice(key)));
+                    logger.info("Initialized strikes for the key {}", key);
+                }
+                return;
             }
+            logDataWithADelay(indexLogStrikes);
+            logDataWithADelay(new ArrayList<>(oneMinuteLogInsts.keySet()));
             // delete stocks after 30 minutes have passed
-            Date now = new Date(); // current time
+            Date now = new Date();
             Iterator<Map.Entry<String, Date>> it = oneMinuteLogInsts.entrySet().iterator();
             while (it.hasNext()) {
                 Map.Entry<String, Date> entry = it.next();
@@ -713,12 +723,13 @@ public class NiftyStrategyService implements TickListener {
                     it.remove();
                 }
             }
-        } catch(Exception | KiteException e) {
-            logger.error("Logging index and option candles failed {}", e.getStackTrace());
+        } catch (RuntimeException e) {
+            logger.error("Error logging candle data {}, most probably the app is not initialized properly", e.getStackTrace());
+            indexLogStrikes.clear();
         }
     }
 
-    @Scheduled(cron = "10 */3 9-23 * * MON-SUN", zone = "Asia/Kolkata") // Every 3 mins at 10 sec
+    @Scheduled(cron = "15 */3 9-23 * * MON-SUN", zone = "Asia/Kolkata") // Every 3 mins at 10 sec
     public void runEvery3MinAndFetchLast3Candles() {
         String[] keys = new String[fnoStocksInsts.size()];
         int ind = 0;

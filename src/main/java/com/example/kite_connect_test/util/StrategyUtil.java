@@ -115,29 +115,23 @@ public class StrategyUtil {
         if(symbol.equals("NIFTY 50")) return "NIFTY"; // no better idea yet!
         return symbol;
     }
-    public static Instrument[] findAtmInstruments(List<Instrument> instruments, String onlySymbol, double open) {
-        Instrument[] ans = new Instrument[2];
-        Long strike1 = Long.MIN_VALUE, strike2 = Long.MAX_VALUE;
+    public static List<String> find5StrikesInstruments(List<Instrument> instruments, double price) {
+        int ind = 0;
         for(Instrument inst : instruments) {
-            if(inst.strike.equals("0")) continue; // FUT
-            Long curr = Long.parseLong(inst.strike);
-            if(curr < open) {
-                strike1 = curr;
+            if(inst.instrument_type.equals("FUT")) {
+                ind++;
+                continue;
+            }
+            long curr = Long.parseLong(inst.strike);
+            if(curr <= price) {
+                ind++;
             } else {
-                strike2 = curr;
                 break;
             }
         }
-        Long reqdStrike;
-        if(open - strike1 > strike2 - open) reqdStrike = strike2;
-        else reqdStrike = strike1;
-        int ind = 0;
-        for(Instrument inst : instruments) {
-            if(inst.strike.equals("0")) continue; // FUT
-            if(Long.parseLong(inst.strike) == reqdStrike) {
-                ans[ind++] = inst;
-            }
-            if(ind == 2) break;
+        List<String> ans = new ArrayList<>();
+        for(int i=ind-10;i<ind+12;i++) {
+            ans.add(getInstrumentKey(instruments.get(i)));
         }
         return ans;
     }
