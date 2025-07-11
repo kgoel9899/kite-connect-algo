@@ -53,7 +53,6 @@ public class NiftyStrategyService implements TickListener {
     private final Set<Instrument> fnoStocksInsts = new HashSet<>();
     private final Map<String, List<Instrument>> nameToOptions = new HashMap<>();
     private final Map<String, Date> oneMinuteLogInsts = new HashMap<>();
-    private final Map<String, Date> circuitStockInsts = new HashMap<>();
     private final List<String> indexLogStrikes = new ArrayList<>();
     private final AtomicBoolean isLtpUpdating = new AtomicBoolean(false);
     private final AtomicBoolean suppressSlCheck = new AtomicBoolean(false);
@@ -648,31 +647,27 @@ public class NiftyStrategyService implements TickListener {
         }
     }
 
-    private void logData(String key, int duration) throws IOException, KiteException {
-        for(int min=0;min<duration;min++) {
-            int start = duration - min;
-            int end = start - 1;
-            HistoricalData prev = StrategyUtil.getPreviousCandle(kiteConnect, symbolToToken.get(key), start, end);
-            if (prev.dataArrayList.isEmpty()) {
-                logger.error("Candle data came out to be empty for the key {}, returning without logging", key);
-                return;
+    private void logData(String key) throws IOException, KiteException {
+        HistoricalData prev = StrategyUtil.getPreviousCandle(kiteConnect, symbolToToken.get(key), 1, 0);
+        if (prev.dataArrayList.isEmpty()) {
+            logger.error("Candle data came out to be empty for the key {}, returning without logging", key);
+            return;
+        }
+        HistoricalData data = prev.dataArrayList.get(0);
+        Path path = Paths.get("data.csv");
+        boolean exists = Files.exists(path);
+        try (BufferedWriter writer = Files.newBufferedWriter(
+                path, StandardOpenOption.CREATE, StandardOpenOption.APPEND)) {
+            if (!exists) {
+                writer.write("symbol,timestamp,open,high,low,close,volume,oi\n");
             }
-            HistoricalData data = prev.dataArrayList.get(0);
-            Path path = Paths.get("data.csv");
-            boolean exists = Files.exists(path);
-            try (BufferedWriter writer = Files.newBufferedWriter(
-                    path, StandardOpenOption.CREATE, StandardOpenOption.APPEND)) {
-                if (!exists) {
-                    writer.write("symbol,timestamp,open,high,low,close,volume,oi\n");
-                }
-                String line = String.format(
-                        "%s,%s,%.2f,%.2f,%.2f,%.2f,%d,%d",
-                        key, data.timeStamp, data.open, data.high, data.low, data.close, data.volume, data.oi
-                );
-                writer.write(line + "\n");
-            } catch (Exception e) {
-                logger.error("Failed to log for the symbol: {}", e.getStackTrace());
-            }
+            String line = String.format(
+                    "%s,%s,%.2f,%.2f,%.2f,%.2f,%d,%d",
+                    key, data.timeStamp, data.open, data.high, data.low, data.close, data.volume, data.oi
+            );
+            writer.write(line + "\n");
+        } catch (Exception e) {
+            logger.error("Failed to log for the symbol: {}", e.getStackTrace());
         }
     }
 
@@ -683,7 +678,7 @@ public class NiftyStrategyService implements TickListener {
         scheduler.scheduleAtFixedRate(() -> {
             String key = keys.get(index[0]);
             try {
-                logData(key, 1);
+                logData(key); // get previous 1 min candle
                 index[0]++;
                 if (index[0] >= keys.size()) {
                     scheduler.shutdown(); // stop after last key
@@ -703,14 +698,14 @@ public class NiftyStrategyService implements TickListener {
             if (indexLogStrikes.isEmpty()) {
                 for (String key : keys) {
                     indexLogStrikes.add(key);
-                    indexLogStrikes.addAll(StrategyUtil.find5StrikesInstruments(nameToOptions.get(StrategyUtil.removeExchange(key)), getSpotPrice(key)));
+                    indexLogStrikes.addAll(StrategyUtil.findStrikesInstruments(nameToOptions.get(StrategyUtil.removeExchange(key)), getSpotPrice(key), 6));
                     logger.info("Initialized strikes for the key {}", key);
                 }
                 return;
             }
             logDataWithADelay(indexLogStrikes);
             logDataWithADelay(new ArrayList<>(oneMinuteLogInsts.keySet()));
-            // delete stocks after 30 minutes have passed
+            // delete stocks after 60 minutes have passed
             Date now = new Date();
             Iterator<Map.Entry<String, Date>> it = oneMinuteLogInsts.entrySet().iterator();
             while (it.hasNext()) {
@@ -718,8 +713,8 @@ public class NiftyStrategyService implements TickListener {
                 String key = entry.getKey();
                 Date start = entry.getValue();
                 long minutesPassed = Duration.between(start.toInstant(), now.toInstant()).toMinutes();
-                if (minutesPassed >= 30) {
-                    logger.info("30 minutes have passed for the stock {}, won't be tracking now", key);
+                if (minutesPassed >= 60) {
+                    logger.info("60 minutes have passed for the stock {}, won't be tracking now", key);
                     it.remove();
                 }
             }
@@ -729,7 +724,14 @@ public class NiftyStrategyService implements TickListener {
         }
     }
 
-    @Scheduled(cron = "15 */3 9-23 * * MON-SUN", zone = "Asia/Kolkata") // Every 3 mins at 10 sec
+    private void addStockOptions(String key) {
+        List<String> optionKeys = StrategyUtil.findStrikesInstruments(nameToOptions.get(StrategyUtil.removeExchange(key)), getSpotPrice(key), 1);
+        for(String s : optionKeys) {
+            oneMinuteLogInsts.put(s, new Date());
+        }
+    }
+
+    @Scheduled(cron = "20 */3 9-23 * * MON-SUN", zone = "Asia/Kolkata") // Every 3 mins at 10 sec
     public void runEvery3MinAndFetchLast3Candles() {
         String[] keys = new String[fnoStocksInsts.size()];
         int ind = 0;
@@ -754,16 +756,9 @@ public class NiftyStrategyService implements TickListener {
                     HistoricalData data = prev.dataArrayList.get(0);
                     if(data.open == data.close && data.open == data.high && data.open == data.low) {
                         // in circuit for the past 3 minutes
-                        logger.info("Stock {} is in circuit for the last 3 minutes.", key);
-                        circuitStockInsts.put(key, new Date());
-                    }
-                } else {
-                    // if the stock was in circuit for the last 3 minutes and has broken the limit in the current 3 minutes, log 1 minute data
-                    if(circuitStockInsts.containsKey(key)) {
-                        logger.info("Added stock {} in circuit for 1 minute tracking", key);
+                        logger.info("Stock {} is in circuit for the last 3 minutes, started tracking.", key);
                         oneMinuteLogInsts.put(key, new Date());
-                        circuitStockInsts.remove(key);
-                        logData(key, 3);
+                        addStockOptions(key);
                     }
                 }
             }
