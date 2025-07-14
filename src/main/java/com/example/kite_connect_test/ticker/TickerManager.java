@@ -32,9 +32,6 @@ public class TickerManager {
 
         ticker.setOnConnectedListener(() -> {
             logger.trace("Ticker connected");
-            for(TickListener listener : listeners) {
-                listener.updateFnoStocksList();
-            }
         });
 
         ticker.setOnTickerArrivalListener(ticks -> {
