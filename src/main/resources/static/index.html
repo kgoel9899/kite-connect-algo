@@ -135,6 +135,10 @@
             </select>
         </label>
         <div style="margin-top: 10px;">
+            <label>Trade Target Profit ₹ (optional):</label><br>
+            <input type="number" id="tradeTP" placeholder="Overall trade TP in ₹" style="width: 100%;" />
+        </div>
+        <div style="margin-top: 10px;">
             <label>Trade SL ₹ (optional):</label><br>
             <input type="number" id="tradeSL" placeholder="Overall trade SL in ₹" style="width: 100%;" />
         </div>
@@ -293,6 +297,14 @@
 
       const index = document.getElementById('indexSelect').value;
       const isIntraday = document.getElementById('intradayCheckbox').checked;
+      const tradeTpValue = document.getElementById('tradeTP').value.trim();
+      let tradeTakeProfitRupees = null;
+      if (tradeTpValue !== "") {
+        const value = parseFloat(tradeTpValue);
+        if (!isNaN(value) && value > 0) {
+          tradeTakeProfitRupees = value;
+        }
+      }
       const tradeSlValue = document.getElementById('tradeSL').value.trim();
       let tradeStopLossRupees = null;
       if (tradeSlValue !== "") {
@@ -325,6 +337,7 @@
         legs: legs,
         real: isReal,
         intraday: isIntraday,
+        takeProfitRupees: tradeTakeProfitRupees,
         stopLossRupees: tradeStopLossRupees,
         trailProfitRupees: tradeTrailProfitRupees,
         trailSlRupees: tradeTrailSlRupees

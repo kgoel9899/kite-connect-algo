@@ -19,6 +19,7 @@ public class TradeItem {
     private Double pnl = 0.0;
     private Boolean real;
     private Boolean intraday;
+    private Double takeProfitRupees;
     private Double stopLossRupees;
     private Double trailProfitRupees;
     private Double trailSlRupees;

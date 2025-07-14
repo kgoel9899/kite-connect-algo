@@ -252,6 +252,7 @@ public class NiftyStrategyService implements TickListener {
             trade.setTradeId(StrategyUtil.generateShortUuid());
             trade.setIntraday(request.isIntraday());
             trade.setReal(request.isReal());
+            if(request.getTakeProfitRupees() != null) trade.setTakeProfitRupees(request.getTakeProfitRupees());
             if(request.getStopLossRupees() != null) trade.setStopLossRupees(-request.getStopLossRupees());
             trade.setTrailProfitRupees(request.getTrailProfitRupees());
             trade.setTrailSlRupees(request.getTrailSlRupees());
@@ -294,6 +295,7 @@ public class NiftyStrategyService implements TickListener {
             trade.setTradeId(StrategyUtil.generateShortUuid());
             trade.setIntraday(true);
             trade.setReal(true);
+            trade.setTakeProfitRupees(4000.0);
             trade.setStopLossRupees(-2250.0);
             trade.setTrailProfitRupees(2200.0);
             trade.setTrailSlRupees(600.0);
@@ -482,10 +484,18 @@ public class NiftyStrategyService implements TickListener {
         return total;
     }
 
-    private void checkForSLAndTrail(TradeItem trade) {
+    private void checkForTPSLAndTrail(TradeItem trade) {
         if(suppressSlCheck.get()) {
             logger.warn("Skipping SL check, as some manual Kite order was placed.");
             return;
+        }
+        if(trade.getTakeProfitRupees() != null) {
+            double pnl = calculateTradePnl(trade);
+            if(pnl >= trade.getTakeProfitRupees()) {
+                logger.info("Target profit hit in the trade {}, exiting", trade.getTradeId());
+                exitTrade(trade);
+                return;
+            }
         }
         List<LegItem> tradeLegs = trade.getLegs();
         boolean shouldSaveTrade = false;
@@ -554,7 +564,7 @@ public class NiftyStrategyService implements TickListener {
                         ServerTradeDto dto = convertToDto(trade);
                         webSocketPublisher.sendTradeUpdate(dto);
                     }
-                    checkForSLAndTrail(trade);
+                    checkForTPSLAndTrail(trade);
                 });
             }
             executor.shutdown();
