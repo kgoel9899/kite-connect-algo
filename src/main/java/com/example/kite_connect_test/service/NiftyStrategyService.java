@@ -284,6 +284,7 @@ public class NiftyStrategyService implements TickListener {
             if(!executeTrade(trade)) throw new Exception();
             return true;
         } catch (Exception | KiteException e) {
+            logger.error("Failed to execute the trade {}", e.getStackTrace());
             return false;
         }
     }
@@ -631,7 +632,6 @@ public class NiftyStrategyService implements TickListener {
     public void updateFnoStocksList() {
         if(!fnoStocksInsts.isEmpty()) return;
         List<Instrument> allStocks = new ArrayList<>(allStocksInstruments);
-        allStocksInstruments.clear();
         List<Instrument> curr = new ArrayList<>();
         Set<String> seenNames = new HashSet<>();
         Map<String, Instrument> keyToInst = new HashMap<>();
@@ -667,12 +667,14 @@ public class NiftyStrategyService implements TickListener {
                 curr.add(inst);
             }
             logger.info("Successfully fetched fno stocks");
+            allStocksInstruments.clear();
         } catch (Exception e) {
             logger.error("Error making fno stocks list {}", e.getStackTrace());
             fnoStocksInsts.clear();
         }
     }
 
+    @Scheduled(cron = "1 * 0-8 * * *", zone = "Asia/Kolkata")
     @Scheduled(cron = "1 16-59 9 * * *", zone = "Asia/Kolkata")
     @Scheduled(cron = "1 * 10-23 * * *", zone = "Asia/Kolkata")
     public void initNumericalStrategyData() {
@@ -738,6 +740,7 @@ public class NiftyStrategyService implements TickListener {
         }
     }
 
+    @Scheduled(cron = "1 * 0-8 * * *", zone = "Asia/Kolkata")
     @Scheduled(cron = "1 16-59 9 * * *", zone = "Asia/Kolkata")
     @Scheduled(cron = "1 * 10-23 * * *", zone = "Asia/Kolkata")
     public void executeNumericalStrategyTrades() {
@@ -856,6 +859,7 @@ public class NiftyStrategyService implements TickListener {
         }, 0, 150, TimeUnit.MILLISECONDS);
     }
 
+    @Scheduled(cron = "4 * 0-8 * * *", zone = "Asia/Kolkata")
     @Scheduled(cron = "4 16-59 9 * * *", zone = "Asia/Kolkata")
     @Scheduled(cron = "4 * 10-23 * * *", zone = "Asia/Kolkata")
     public void logIndexAndOptionCandles() {
@@ -900,7 +904,7 @@ public class NiftyStrategyService implements TickListener {
         }
     }
 
-    @Scheduled(cron = "20 */3 9-23 * * *", zone = "Asia/Kolkata") // Every 3 mins at 20 sec
+    @Scheduled(cron = "20 */3 0-23 * * *", zone = "Asia/Kolkata") // Every 3 mins at 20 sec
     public void runEvery3MinAndFetchLast3Candles() {
         String[] keys = new String[fnoStocksInsts.size()];
         int ind = 0;
