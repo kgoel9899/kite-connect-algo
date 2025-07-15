@@ -1,5 +1,6 @@
 package com.example.kite_connect_test.ticker;
 
+import com.example.kite_connect_test.model.MyOHLC;
 import com.zerodhatech.kiteconnect.KiteConnect;
 import com.zerodhatech.kiteconnect.kitehttp.exceptions.KiteException;
 import com.zerodhatech.models.Order;
@@ -20,7 +21,7 @@ public class TickerManager {
 
     private KiteTicker ticker;
     private final Set<Long> subscribedTokens = ConcurrentHashMap.newKeySet();
-    private final Map<Long, Double> latestLtps = new ConcurrentHashMap<>();
+    private final Map<Long, MyOHLC> latestTicks = new ConcurrentHashMap<>();
     private final List<TickListener> listeners = new CopyOnWriteArrayList<>();
     private final BlockingQueue<Order> orderUpdates = new LinkedBlockingQueue<>();
     private final ExecutorService kiteOrderProcessor = Executors.newSingleThreadExecutor(); // Ensures 1-at-a-time
@@ -37,8 +38,7 @@ public class TickerManager {
         ticker.setOnTickerArrivalListener(ticks -> {
             for (Tick tick : ticks) {
                 long token = tick.getInstrumentToken();
-                double ltp = tick.getLastTradedPrice();
-                latestLtps.put(token, ltp);
+                latestTicks.put(token, new MyOHLC(tick.getOpenPrice(), tick.getHighPrice(), tick.getLowPrice(), tick.getClosePrice(), tick.getLastTradedPrice()));
             }
             for (TickListener listener : listeners) {
                 listener.onLtpUpdate();
@@ -97,7 +97,23 @@ public class TickerManager {
         listeners.remove(listener);
     }
 
-    public Double getLastLtp(long token) {
-        return latestLtps.get(token);
+    public Double getLtp(long token) {
+        return latestTicks.get(token).getLtp();
+    }
+
+    public Double getHighPrice(long token) {
+        return latestTicks.get(token).getHigh();
+    }
+
+    public Double getLowPrice(long token) {
+        return latestTicks.get(token).getLow();
+    }
+
+    public Double getOpenPrice(long token) {
+        return latestTicks.get(token).getOpen();
+    }
+
+    public Double getClosePrice(long token) {
+        return latestTicks.get(token).getClose();
     }
 }

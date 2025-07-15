@@ -94,7 +94,7 @@ public class StrategyUtil {
         try {
             return kiteConnect.getLTP(instrumentKeys);
         } catch (IOException | KiteException e) {
-            logger.error("LTP not available for some tokens, possible API limit hit");
+            logger.error("LTP not available for some tokens, possibly API limit hit");
             throw new RuntimeException(e);
         }
     }
@@ -102,7 +102,7 @@ public class StrategyUtil {
         try {
             return kiteConnect.getQuote(instrumentKeys);
         } catch (IOException | KiteException e) {
-            logger.error("Quote not available for some tokens, possible API limit hit");
+            logger.error("Quote not available for some tokens, possibly API limit hit");
             throw new RuntimeException(e);
         }
     }

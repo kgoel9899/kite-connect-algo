@@ -17,4 +17,5 @@ public class LegItem {
     private Integer qty;
     private String buysell;
     private Double stopLossRupees;
+    private Double limitPrice;
 }
