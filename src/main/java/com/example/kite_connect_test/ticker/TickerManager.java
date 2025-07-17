@@ -98,22 +98,27 @@ public class TickerManager {
     }
 
     public Double getLtp(long token) {
+        if(!latestTicks.containsKey(token)) return null;
         return latestTicks.get(token).getLtp();
     }
 
     public Double getHighPrice(long token) {
+        if(!latestTicks.containsKey(token)) return null;
         return latestTicks.get(token).getHigh();
     }
 
     public Double getLowPrice(long token) {
+        if(!latestTicks.containsKey(token)) return null;
         return latestTicks.get(token).getLow();
     }
 
     public Double getOpenPrice(long token) {
+        if(!latestTicks.containsKey(token)) return null;
         return latestTicks.get(token).getOpen();
     }
 
     public Double getClosePrice(long token) {
+        if(!latestTicks.containsKey(token)) return null;
         return latestTicks.get(token).getClose();
     }
 }

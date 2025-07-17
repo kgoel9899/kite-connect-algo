@@ -717,13 +717,16 @@ public class NiftyStrategyService implements TickListener {
                 double high = quotes.get(s).ohlc.high;
                 double low = quotes.get(s).ohlc.low;
                 if(high > p3h || low < p3l) {
+                    logger.info("Stock {} already moved more than 3%, not tracking anything", inst.tradingsymbol);
                     // if stock already moved more than 3%, ignore that
                 } else if(high > p2h || low < p2l) {
                     // 3% tracking
+                    logger.info("Stock {} already moved more than 2%, tracking only for 3%", inst.tradingsymbol);
                     tickerManager.subscribeToken(p3hInst.instrument_token);
                     tickerManager.subscribeToken(p3lInst.instrument_token);
                     numericalStratInsts.put(inst, new NumericalLog(close, null, null, p3lInst, p3hInst));
                 } else {
+                    logger.info("Stock {} moved less than 2%, tracking for 2% and 3%", inst.tradingsymbol);
                     tickerManager.subscribeToken(p2hInst.instrument_token);
                     tickerManager.subscribeToken(p2lInst.instrument_token);
                     tickerManager.subscribeToken(p3hInst.instrument_token);
