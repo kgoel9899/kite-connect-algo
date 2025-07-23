@@ -722,20 +722,19 @@ public class NiftyStrategyService implements TickListener {
                 } else if(high > p2h || low < p2l) {
                     // 3% tracking
                     logger.info("Stock {} already moved more than 2%, tracking only for 3%", inst.tradingsymbol);
-                    tickerManager.subscribeToken(p3hInst.instrument_token);
-                    tickerManager.subscribeToken(p3lInst.instrument_token);
+                    tickerManager.subscribeTokenQuote(p3hInst.instrument_token);
+                    tickerManager.subscribeTokenQuote(p3lInst.instrument_token);
                     numericalStratInsts.put(inst, new NumericalLog(close, null, null, p3lInst, p3hInst));
+                    tickerManager.subscribeTokenQuote(inst.instrument_token);
                 } else {
                     logger.info("Stock {} moved less than 2%, tracking for 2% and 3%", inst.tradingsymbol);
-                    tickerManager.subscribeToken(p2hInst.instrument_token);
-                    tickerManager.subscribeToken(p2lInst.instrument_token);
-                    tickerManager.subscribeToken(p3hInst.instrument_token);
-                    tickerManager.subscribeToken(p3lInst.instrument_token);
+                    tickerManager.subscribeTokenQuote(p2hInst.instrument_token);
+                    tickerManager.subscribeTokenQuote(p2lInst.instrument_token);
+                    tickerManager.subscribeTokenQuote(p3hInst.instrument_token);
+                    tickerManager.subscribeTokenQuote(p3lInst.instrument_token);
                     numericalStratInsts.put(inst, new NumericalLog(close, p2lInst, p2hInst, p3lInst, p3hInst));
+                    tickerManager.subscribeTokenQuote(inst.instrument_token);
                 }
-            }
-            for (Instrument inst : fnoStocksInsts) {
-                tickerManager.subscribeToken(inst.instrument_token);
             }
             numericalDataInitialized = true;
         } catch(Exception e) {
@@ -787,8 +786,7 @@ public class NiftyStrategyService implements TickListener {
                 double optionHigh = tickerManager.getHighPrice(tradeInst.instrument_token);
                 logger.info("Stock {} is trading around 2-3% levels, placing a limit order of option {} at {}", inst.tradingsymbol, tradeInst.tradingsymbol, optionHigh);
                 int lot = tradeInst.lot_size;
-                double optionPrice = tickerManager.getLtp(tradeInst.instrument_token);
-                double capital = optionPrice * lot;
+                double capital = optionHigh * lot;
                 double tenPSl = capital * 0.1;
                 double twentyPTp = capital * 0.2;
                 for(int i=0;i<2;i++) { // i will monitor 2 types of trades

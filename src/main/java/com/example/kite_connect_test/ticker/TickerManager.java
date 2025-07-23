@@ -83,6 +83,14 @@ public class TickerManager {
         }
     }
 
+    public void subscribeTokenQuote(long token) {
+        if (subscribedTokens.add(token)) {
+            ArrayList<Long> tok = new ArrayList<>(List.of(token));
+            ticker.subscribe(tok);
+            ticker.setMode(tok, KiteTicker.modeQuote);
+        }
+    }
+
     public void unsubscribeToken(long token) {
         if (subscribedTokens.remove(token)) {
             ticker.unsubscribe(new ArrayList<>(List.of(token)));
