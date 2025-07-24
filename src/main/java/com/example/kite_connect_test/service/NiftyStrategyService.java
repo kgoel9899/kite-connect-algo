@@ -700,7 +700,6 @@ public class NiftyStrategyService implements TickListener {
             Map<String, Quote> quotes = StrategyUtil.getQuote(keys, kiteConnect);
             for (String s : keys) {
                 Instrument inst = keyToInst.get(s);
-                if(!inst.tradingsymbol.contains("POLICYB")) continue;
                 double close = quotes.get(s).ohlc.close;
                 double p2h = close * 1.02;
                 Instrument p2hInst = StrategyUtil.findNumericalStockInstrument(nameToOptions.get(StrategyUtil.removeExchange(inst.tradingsymbol)), p2h, "CE");
