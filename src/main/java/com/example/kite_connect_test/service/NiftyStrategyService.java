@@ -87,8 +87,10 @@ public class NiftyStrategyService implements TickListener {
                 allFnoInstruments.addAll(nfoInstruments);
                 allFnoInstruments.addAll(bfoInstruments);
                 for (Instrument inst : allFnoInstruments) {
-                    if(nameToOptions.get(inst.name) == null) nameToOptions.put(inst.name, new ArrayList<>());
-                    nameToOptions.get(inst.name).add(inst);
+                    if(!inst.instrument_type.equals("FUT")) {
+                        if (nameToOptions.get(inst.name) == null) nameToOptions.put(inst.name, new ArrayList<>());
+                        nameToOptions.get(inst.name).add(inst);
+                    }
                     tokenToSymbol.put(inst.getInstrument_token(), StrategyUtil.getInstrumentKey(inst));
                     symbolToToken.put(StrategyUtil.getInstrumentKey(inst), inst.instrument_token);
                     if(inst.name.contains("NIFTY") || inst.name.contains("SENSEX") || inst.name.contains("BANKEX")) continue;
@@ -201,6 +203,7 @@ public class NiftyStrategyService implements TickListener {
         OrderParams legOrder = StrategyUtil.mapLegToOrderParams(leg, tradeItem.getIntraday(), isExiting);
         Order response = kiteConnect.placeOrder(legOrder, Constants.VARIETY_REGULAR);
         boolean placed = false;
+        // TODO rate limit this, for exiting we can use the tick as well
         for (int rep = 0; rep < (isExiting ? 500 : 10); rep++) { // if exiting, try for 100 seconds otherwise 2 seconds
             List<Order> history = kiteConnect.getOrderHistory(response.orderId);
             Order last = history.get(history.size() - 1);
@@ -646,7 +649,7 @@ public class NiftyStrategyService implements TickListener {
                     }
                     Map<String, LTPQuote> ltps = StrategyUtil.getLTP(keys, kiteConnect);
                     for (String ltpKey : ltps.keySet()) {
-                        if (ltps.get(ltpKey).lastPrice >= 200) {
+                        if (ltps.get(ltpKey).lastPrice >= 500) {
                             Instrument inst = keyToInst.get(ltpKey);
                             if(!seenNames.contains(inst.tradingsymbol)) {
                                 fnoStocksInsts.add(inst);
@@ -697,23 +700,20 @@ public class NiftyStrategyService implements TickListener {
             Map<String, Quote> quotes = StrategyUtil.getQuote(keys, kiteConnect);
             for (String s : keys) {
                 Instrument inst = keyToInst.get(s);
+                if(!inst.tradingsymbol.contains("POLICYB")) continue;
                 double close = quotes.get(s).ohlc.close;
                 double p2h = close * 1.02;
-                List<Instrument> insts = StrategyUtil.findStrikesInstruments(nameToOptions.get(StrategyUtil.removeExchange(inst.tradingsymbol)), p2h, 1);
-                if(insts.isEmpty()) {
-                    logger.warn("No strikes found for the stock {}, returning.", inst.tradingsymbol);
+                Instrument p2hInst = StrategyUtil.findNumericalStockInstrument(nameToOptions.get(StrategyUtil.removeExchange(inst.tradingsymbol)), p2h, "CE");
+                if(p2hInst == null) {
+                    logger.warn("No strikes found for the stock {} for numerical strategy, returning.", inst.tradingsymbol);
                     return;
                 }
-                Instrument p2hInst = insts.get(1);
                 double p2l = close * 0.98;
-                insts = StrategyUtil.findStrikesInstruments(nameToOptions.get(StrategyUtil.removeExchange(inst.tradingsymbol)), p2l, 1);
-                Instrument p2lInst = insts.get(0);
+                Instrument p2lInst = StrategyUtil.findNumericalStockInstrument(nameToOptions.get(StrategyUtil.removeExchange(inst.tradingsymbol)), p2l, "PE");
                 double p3h = close * 1.03;
-                insts = StrategyUtil.findStrikesInstruments(nameToOptions.get(StrategyUtil.removeExchange(inst.tradingsymbol)), p3h, 1);
-                Instrument p3hInst = insts.get(1);
+                Instrument p3hInst = StrategyUtil.findNumericalStockInstrument(nameToOptions.get(StrategyUtil.removeExchange(inst.tradingsymbol)), p3h, "CE");
                 double p3l = close * 0.97;
-                insts = StrategyUtil.findStrikesInstruments(nameToOptions.get(StrategyUtil.removeExchange(inst.tradingsymbol)), p3l, 1);
-                Instrument p3lInst = insts.get(0);
+                Instrument p3lInst = StrategyUtil.findNumericalStockInstrument(nameToOptions.get(StrategyUtil.removeExchange(inst.tradingsymbol)), p3l, "PE");
                 double high = quotes.get(s).ohlc.high;
                 double low = quotes.get(s).ohlc.low;
                 if(high > p3h || low < p3l) {
@@ -760,11 +760,29 @@ public class NiftyStrategyService implements TickListener {
                 if (high > close * 1.02) {
                     // p2h trade
                     tradeInst = log.getP2h();
+                    double tempOptionHigh = tickerManager.getHighPrice(tradeInst.instrument_token);
+                    if(tempOptionHigh < 0.01) {
+                        logger.warn("Stock {} is trading around 2-3% levels, but the option {} high is: {}, probably tick has not arrived yet, skipping it in this run.", inst.tradingsymbol, tradeInst.tradingsymbol, tempOptionHigh);
+                        continue;
+                    }
+                    if(tempOptionHigh == tickerManager.getLtp(tradeInst.instrument_token)) {
+                        logger.warn("Stock {} is trading around 2-3% levels, and the option {} high is: {} same as ltp, skipping it in this run.", inst.tradingsymbol, tradeInst.tradingsymbol, tempOptionHigh);
+                        continue;
+                    }
                     log.setP2h(null);
                     log.setP2l(null);
                 } else if (low < close * 0.98) {
                     // p2l trade
                     tradeInst = log.getP2l();
+                    double tempOptionHigh = tickerManager.getHighPrice(tradeInst.instrument_token);
+                    if(tempOptionHigh < 0.01) {
+                        logger.warn("Stock {} is trading around 2-3% levels, but the option {} high is: {}, probably tick has not arrived yet, skipping it in this run.", inst.tradingsymbol, tradeInst.tradingsymbol, tempOptionHigh);
+                        continue;
+                    }
+                    if(tempOptionHigh == tickerManager.getLtp(tradeInst.instrument_token)) {
+                        logger.warn("Stock {} is trading around 2-3% levels, and the option {} high is: {} same as ltp, skipping it in this run.", inst.tradingsymbol, tradeInst.tradingsymbol, tempOptionHigh);
+                        continue;
+                    }
                     log.setP2l(null);
                     log.setP2h(null);
                 }
@@ -773,11 +791,29 @@ public class NiftyStrategyService implements TickListener {
                 if (high > close * 1.03) {
                     // p3h trade
                     tradeInst = log.getP3h();
+                    double tempOptionHigh = tickerManager.getHighPrice(tradeInst.instrument_token);
+                    if(tempOptionHigh < 0.01) {
+                        logger.warn("Stock {} is trading around 2-3% levels, but the option {} high is: {}, probably tick has not arrived yet, skipping it in this run.", inst.tradingsymbol, tradeInst.tradingsymbol, tempOptionHigh);
+                        continue;
+                    }
+                    if(tempOptionHigh == tickerManager.getLtp(tradeInst.instrument_token)) {
+                        logger.warn("Stock {} is trading around 2-3% levels, and the option {} high is: {} same as ltp, skipping it in this run.", inst.tradingsymbol, tradeInst.tradingsymbol, tempOptionHigh);
+                        continue;
+                    }
                     log.setP3l(null);
                     log.setP3h(null);
                 } else if(low < close * 0.97) {
                     // p3l trade
                     tradeInst = log.getP3l();
+                    double tempOptionHigh = tickerManager.getHighPrice(tradeInst.instrument_token);
+                    if(tempOptionHigh < 0.01) {
+                        logger.warn("Stock {} is trading around 2-3% levels, but the option {} high is: {}, probably tick has not arrived yet, skipping it in this run.", inst.tradingsymbol, tradeInst.tradingsymbol, tempOptionHigh);
+                        continue;
+                    }
+                    if(tempOptionHigh == tickerManager.getLtp(tradeInst.instrument_token)) {
+                        logger.warn("Stock {} is trading around 2-3% levels, and the option {} high is: {} same as ltp, skipping it in this run.", inst.tradingsymbol, tradeInst.tradingsymbol, tempOptionHigh);
+                        continue;
+                    }
                     log.setP3l(null);
                     log.setP3h(null);
                 }
@@ -942,6 +978,8 @@ public class NiftyStrategyService implements TickListener {
     }
 
     public List<ServerTradeDto> getAllTrades(boolean shouldClear) {
+        // TODO there is a race condition between trade getting saved in DB and me clicking refresh trade table button in the UI
+        // TODO dynamodb scan is eventually consistent and not strongly consistent
         if(shouldClear || activeTrades.isEmpty()) {
             if(shouldClear) logger.info("Refreshing entire trade table by fetching the data from DB again. (Possibly used because some field was manually changed in the DB.)");
             activeTrades.clear();

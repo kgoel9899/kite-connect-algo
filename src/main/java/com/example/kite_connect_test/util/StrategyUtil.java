@@ -118,10 +118,6 @@ public class StrategyUtil {
     public static List<Instrument> findStrikesInstruments(List<Instrument> instruments, double price, int howMany) {
         int ind = 0;
         for(Instrument inst : instruments) {
-            if(inst.instrument_type.equals("FUT")) {
-                ind++;
-                continue;
-            }
             double curr = Double.parseDouble(inst.strike);
             if(curr <= price) {
                 ind++;
@@ -132,6 +128,20 @@ public class StrategyUtil {
         List<Instrument> ans = new ArrayList<>();
         for(int i=ind-howMany*2;i<ind+howMany*2;i++) {
             ans.add(instruments.get(i));
+        }
+        return ans;
+    }
+    public static Instrument findNumericalStockInstrument(List<Instrument> instruments, double price, String optionType) {
+        Instrument ans = null;
+        for(Instrument inst : instruments) {
+            if(!inst.instrument_type.equals(optionType)) continue;
+            double curr = Double.parseDouble(inst.strike);
+            if(curr <= price) {
+                ans = inst; // ITM CE
+            } else {
+                if(optionType.equals("PE")) ans = inst; // ITM PE
+                break;
+            }
         }
         return ans;
     }

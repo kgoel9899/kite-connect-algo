@@ -15,6 +15,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.*;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 @Component
 public class TickerManager {
@@ -26,6 +27,8 @@ public class TickerManager {
     private final BlockingQueue<Order> orderUpdates = new LinkedBlockingQueue<>();
     private final ExecutorService kiteOrderProcessor = Executors.newSingleThreadExecutor(); // Ensures 1-at-a-time
     private static final Logger logger = LoggerFactory.getLogger(TickerManager.class);
+    AtomicBoolean isTickProcessing = new AtomicBoolean(false);
+
 
 
     public void init(KiteConnect kiteConnect) throws Exception, KiteException {
@@ -36,12 +39,22 @@ public class TickerManager {
         });
 
         ticker.setOnTickerArrivalListener(ticks -> {
-            for (Tick tick : ticks) {
-                long token = tick.getInstrumentToken();
-                latestTicks.put(token, new MyOHLC(tick.getOpenPrice(), tick.getHighPrice(), tick.getLowPrice(), tick.getClosePrice(), tick.getLastTradedPrice()));
+            if (!isTickProcessing.compareAndSet(false, true)) {
+                // Already running, skip this invocation
+                return;
             }
-            for (TickListener listener : listeners) {
-                listener.onLtpUpdate();
+            try {
+                for (Tick tick : ticks) {
+                    long token = tick.getInstrumentToken();
+                    latestTicks.put(token, new MyOHLC(tick.getOpenPrice(), tick.getHighPrice(), tick.getLowPrice(), tick.getClosePrice(), tick.getLastTradedPrice()));
+                }
+                for (TickListener listener : listeners) {
+                    listener.onLtpUpdate();
+                }
+            } catch (Exception e) {
+                logger.error("Some exception occurred {}", e.getStackTrace());
+            } finally {
+                isTickProcessing.set(false); // Allow next execution
             }
         });
 
