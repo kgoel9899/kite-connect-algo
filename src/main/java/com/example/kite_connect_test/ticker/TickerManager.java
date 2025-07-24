@@ -39,15 +39,15 @@ public class TickerManager {
         });
 
         ticker.setOnTickerArrivalListener(ticks -> {
+            for (Tick tick : ticks) {
+                long token = tick.getInstrumentToken();
+                latestTicks.put(token, new MyOHLC(tick.getOpenPrice(), tick.getHighPrice(), tick.getLowPrice(), tick.getClosePrice(), tick.getLastTradedPrice()));
+            }
             if (!isTickProcessing.compareAndSet(false, true)) {
                 // Already running, skip this invocation
                 return;
             }
             try {
-                for (Tick tick : ticks) {
-                    long token = tick.getInstrumentToken();
-                    latestTicks.put(token, new MyOHLC(tick.getOpenPrice(), tick.getHighPrice(), tick.getLowPrice(), tick.getClosePrice(), tick.getLastTradedPrice()));
-                }
                 for (TickListener listener : listeners) {
                     listener.onLtpUpdate();
                 }
