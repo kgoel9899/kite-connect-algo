@@ -862,12 +862,14 @@ public class NiftyStrategyService implements TickListener {
                 trade.setTrailSlRupees(one5PSl);
                 List<LegItem> legs = new ArrayList<>();
                 LegItem leg = new LegItem();
-                leg.setInsToken(tradeInst.instrument_token);
-                leg.setSymbol(tradeInst.tradingsymbol);
+                leg.setInsToken(inst.instrument_token);
+                leg.setSymbol(inst.tradingsymbol);
                 leg.setExchange("NFO");
                 leg.setQty(qty);
                 leg.setBuysell(buysell);
-                leg.setLimitPrice(high);
+                if(buysell.equals("BUY")) leg.setLimitPrice(high);
+                else leg.setLimitPrice(low);
+                logger.info("Stock {} is trading around 2% levels, placing a {} limit order at price {}.", inst.tradingsymbol, buysell, leg.getLimitPrice());
                 legs.add(leg);
                 trade.setLegs(legs);
                 pendingOrders.add(trade);
