@@ -854,7 +854,7 @@ public class NiftyStrategyService implements TickListener {
                 double one5PSl = capital * 0.15;
                 double twenty5PTp = capital * 0.25;
                 TradeItem trade = new TradeItem();
-                trade.setTradeId(StrategyUtil.generateShortUuid());
+                trade.setTradeId("numericalStock " + StrategyUtil.generateShortUuid());
                 trade.setIntraday(true);
                 trade.setReal(false);
                 trade.setStopLossRupees(-one5PSl);
