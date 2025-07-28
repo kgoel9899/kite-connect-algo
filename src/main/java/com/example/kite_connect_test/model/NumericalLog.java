@@ -9,7 +9,7 @@ import lombok.NoArgsConstructor;
 @NoArgsConstructor
 @AllArgsConstructor
 public class NumericalLog {
-    Double closePrice;
+    Boolean stockTaken;
     Instrument p2l;
     Instrument p2h;
     Instrument p3l;

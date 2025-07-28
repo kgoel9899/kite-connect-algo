@@ -723,7 +723,7 @@ public class NiftyStrategyService implements TickListener {
                     logger.info("Stock {} already moved more than 2%, tracking only for 3%", inst.tradingsymbol);
                     tickerManager.subscribeTokenQuote(p3hInst.instrument_token);
                     tickerManager.subscribeTokenQuote(p3lInst.instrument_token);
-                    numericalStratInsts.put(inst, new NumericalLog(close, null, null, p3lInst, p3hInst));
+                    numericalStratInsts.put(inst, new NumericalLog(false, null, null, p3lInst, p3hInst));
                     tickerManager.subscribeTokenQuote(inst.instrument_token);
                 } else {
                     logger.info("Stock {} moved less than 2%, tracking for 2% and 3%", inst.tradingsymbol);
@@ -731,7 +731,7 @@ public class NiftyStrategyService implements TickListener {
                     tickerManager.subscribeTokenQuote(p2lInst.instrument_token);
                     tickerManager.subscribeTokenQuote(p3hInst.instrument_token);
                     tickerManager.subscribeTokenQuote(p3lInst.instrument_token);
-                    numericalStratInsts.put(inst, new NumericalLog(close, p2lInst, p2hInst, p3lInst, p3hInst));
+                    numericalStratInsts.put(inst, new NumericalLog(false, p2lInst, p2hInst, p3lInst, p3hInst));
                     tickerManager.subscribeTokenQuote(inst.instrument_token);
                 }
             }
@@ -824,31 +824,53 @@ public class NiftyStrategyService implements TickListener {
                 double capital = optionHigh * lot;
                 double tenPSl = capital * 0.1;
                 double twentyPTp = capital * 0.2;
-                for(int i=0;i<2;i++) { // i will monitor 2 types of trades
-                    TradeItem trade = new TradeItem();
-                    trade.setTradeId(StrategyUtil.generateShortUuid());
-                    trade.setIntraday(true);
-                    trade.setReal(false);
-                    if(i == 0) {
-                        trade.setStopLossRupees(-tenPSl);
-                        trade.setTrailProfitRupees(twentyPTp);
-                        trade.setTrailSlRupees(tenPSl);
-                    } else {
-                        trade.setTakeProfitRupees(twentyPTp);
-                        trade.setStopLossRupees(-tenPSl);
-                    }
-                    List<LegItem> legs = new ArrayList<>();
-                    LegItem leg = new LegItem();
-                    leg.setInsToken(tradeInst.instrument_token);
-                    leg.setSymbol(tradeInst.tradingsymbol);
-                    leg.setExchange("NFO");
-                    leg.setQty(lot);
-                    leg.setBuysell("BUY");
-                    leg.setLimitPrice(optionHigh);
-                    legs.add(leg);
-                    trade.setLegs(legs);
-                    pendingOrders.add(trade);
-                }
+                TradeItem trade = new TradeItem();
+                trade.setTradeId(StrategyUtil.generateShortUuid());
+                trade.setIntraday(true);
+                trade.setReal(false);
+                trade.setStopLossRupees(-tenPSl);
+                trade.setTrailProfitRupees(twentyPTp);
+                trade.setTrailSlRupees(tenPSl);
+                List<LegItem> legs = new ArrayList<>();
+                LegItem leg = new LegItem();
+                leg.setInsToken(tradeInst.instrument_token);
+                leg.setSymbol(tradeInst.tradingsymbol);
+                leg.setExchange("NFO");
+                leg.setQty(lot);
+                leg.setBuysell("BUY");
+                leg.setLimitPrice(optionHigh);
+                legs.add(leg);
+                trade.setLegs(legs);
+                pendingOrders.add(trade);
+            }
+            if(!log.getStockTaken()) {
+                String buysell;
+                if (high > close * 1.02) buysell = "BUY";
+                else if(low < close * 1.02) buysell = "SELL";
+                else continue;
+                log.setStockTaken(true);
+                int qty = (int) (50000 / high);
+                double capital = high * qty;
+                double one5PSl = capital * 0.15;
+                double twenty5PTp = capital * 0.25;
+                TradeItem trade = new TradeItem();
+                trade.setTradeId(StrategyUtil.generateShortUuid());
+                trade.setIntraday(true);
+                trade.setReal(false);
+                trade.setStopLossRupees(-one5PSl);
+                trade.setTrailProfitRupees(twenty5PTp);
+                trade.setTrailSlRupees(one5PSl);
+                List<LegItem> legs = new ArrayList<>();
+                LegItem leg = new LegItem();
+                leg.setInsToken(tradeInst.instrument_token);
+                leg.setSymbol(tradeInst.tradingsymbol);
+                leg.setExchange("NFO");
+                leg.setQty(qty);
+                leg.setBuysell(buysell);
+                leg.setLimitPrice(high);
+                legs.add(leg);
+                trade.setLegs(legs);
+                pendingOrders.add(trade);
             }
         }
     }
