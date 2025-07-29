@@ -846,7 +846,7 @@ public class NiftyStrategyService implements TickListener {
             if(!log.getStockTaken()) {
                 String buysell;
                 if (high > close * 1.02) buysell = "BUY";
-                else if(low < close * 1.02) buysell = "SELL";
+                else if(low < close * 0.98) buysell = "SELL";
                 else continue;
                 log.setStockTaken(true);
                 int qty = (int) (50000 / high);
