@@ -28,7 +28,6 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.nio.file.StandardOpenOption;
-import java.time.Duration;
 import java.util.*;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -55,7 +54,8 @@ public class NiftyStrategyService implements TickListener {
     private final Set<Instrument> fnoStocksInsts = new HashSet<>();
     private final Map<Instrument, NumericalLog> numericalStratInsts = new HashMap<>();
     private final Map<String, List<Instrument>> nameToOptions = new HashMap<>();
-    private final Map<String, Date> oneMinuteLogInsts = new HashMap<>();
+    private final Set<String> circuitStockOptionInsts = new HashSet<>();
+    private final Map<String, Instrument> stockToCircuitOption = new HashMap<>();
     private final List<String> indexLogStrikes = new ArrayList<>();
     private final AtomicBoolean isLtpUpdating = new AtomicBoolean(false);
     private final AtomicBoolean suppressSlCheck = new AtomicBoolean(false);
@@ -230,7 +230,7 @@ public class NiftyStrategyService implements TickListener {
     private boolean executeTrade(TradeItem tradeItem) {
         try {
             moveBuyFirst(tradeItem);
-            if(!StrategyUtil.IsMarginEnough(tradeItem, kiteConnect)) {
+            if(!StrategyUtil.isMarginEnough(tradeItem, kiteConnect)) {
                 return false;
             }
             activeTrades.put(tradeItem.getTradeId(), tradeItem);
@@ -335,7 +335,7 @@ public class NiftyStrategyService implements TickListener {
             legs.add(peLeg);
 
             trade.setLegs(legs);
-            if(!StrategyUtil.IsMarginEnough(trade, kiteConnect)) {
+            if(!StrategyUtil.isMarginEnough(trade, kiteConnect)) {
                 logger.error("Not enough margins to sell automatic straddle");
                 throw new Exception();
             }
@@ -749,6 +749,7 @@ public class NiftyStrategyService implements TickListener {
             return;
         }
         for(Instrument inst : numericalStratInsts.keySet()) {
+            String key = StrategyUtil.getInstrumentKey(inst);
             NumericalLog log = numericalStratInsts.get(inst);
             long token = inst.instrument_token;
             double close = tickerManager.getClosePrice(token);
@@ -843,6 +844,42 @@ public class NiftyStrategyService implements TickListener {
                 trade.setLegs(legs);
                 pendingOrders.add(trade);
             }
+            if(stockToCircuitOption.containsKey(key)) {
+                tradeInst = stockToCircuitOption.get(key);
+                double optionHigh = tickerManager.getHighPrice(tradeInst.instrument_token);
+                if(optionHigh < 0.01) {
+                    logger.warn("Stock {} is in circuit, but the option {} high is: {}, probably tick has not arrived yet, skipping it in this run.", inst.tradingsymbol, tradeInst.tradingsymbol, optionHigh);
+                    continue;
+                }
+                if(optionHigh == tickerManager.getLtp(tradeInst.instrument_token)) {
+                    logger.warn("Stock {} is in circuit, and the option {} high is: {} same as ltp, skipping it in this run.", inst.tradingsymbol, tradeInst.tradingsymbol, optionHigh);
+                    continue;
+                }
+                logger.info("Stock {} is in circuit, placing a limit order of option {} at {}", inst.tradingsymbol, tradeInst.tradingsymbol, optionHigh);
+                int lot = tradeInst.lot_size;
+                double capital = optionHigh * lot;
+                double tenPSl = capital * 0.1;
+                double twentyPTp = capital * 0.2;
+                TradeItem trade = new TradeItem();
+                trade.setTradeId("numericalCircuit " + StrategyUtil.generateShortUuid());
+                trade.setIntraday(true);
+                trade.setReal(false);
+                trade.setStopLossRupees(-tenPSl);
+                trade.setTrailProfitRupees(twentyPTp);
+                trade.setTrailSlRupees(tenPSl);
+                List<LegItem> legs = new ArrayList<>();
+                LegItem leg = new LegItem();
+                leg.setInsToken(tradeInst.instrument_token);
+                leg.setSymbol(tradeInst.tradingsymbol);
+                leg.setExchange("NFO");
+                leg.setQty(lot);
+                leg.setBuysell("BUY");
+                leg.setLimitPrice(optionHigh);
+                legs.add(leg);
+                trade.setLegs(legs);
+                pendingOrders.add(trade);
+                stockToCircuitOption.remove(key);
+            }
             if(!log.getStockTaken()) {
                 String buysell;
                 if (high > close * 1.02) buysell = "BUY";
@@ -850,9 +887,9 @@ public class NiftyStrategyService implements TickListener {
                 else continue;
                 log.setStockTaken(true);
                 int qty = (int) (50000 / high);
-                double capital = high * qty;
-                double one5PSl = capital * 0.15;
-                double twenty5PTp = capital * 0.25;
+                double capital = ((buysell.equals("BUY") ? high : low) * qty);
+                double one5PSl = capital * 0.015; // 1.5% SL
+                double twenty5PTp = capital * 0.025; // 2.5% TP and trail
                 TradeItem trade = new TradeItem();
                 trade.setTradeId("numericalStock " + StrategyUtil.generateShortUuid());
                 trade.setIntraday(true);
@@ -864,7 +901,7 @@ public class NiftyStrategyService implements TickListener {
                 LegItem leg = new LegItem();
                 leg.setInsToken(inst.instrument_token);
                 leg.setSymbol(inst.tradingsymbol);
-                leg.setExchange("NFO");
+                leg.setExchange("NSE");
                 leg.setQty(qty);
                 leg.setBuysell(buysell);
                 if(buysell.equals("BUY")) leg.setLimitPrice(high);
@@ -937,30 +974,9 @@ public class NiftyStrategyService implements TickListener {
                 return;
             }
             logDataWithADelay(indexLogStrikes);
-            logDataWithADelay(new ArrayList<>(oneMinuteLogInsts.keySet()));
-            // delete stocks after 60 minutes have passed
-            Date now = new Date();
-            Iterator<Map.Entry<String, Date>> it = oneMinuteLogInsts.entrySet().iterator();
-            while (it.hasNext()) {
-                Map.Entry<String, Date> entry = it.next();
-                String key = entry.getKey();
-                Date start = entry.getValue();
-                long minutesPassed = Duration.between(start.toInstant(), now.toInstant()).toMinutes();
-                if (minutesPassed >= 60) {
-                    logger.info("60 minutes have passed for the stock {}, won't be tracking now", key);
-                    it.remove();
-                }
-            }
         } catch (RuntimeException e) {
             logger.error("Error logging candle data {}, most probably the app is not initialized properly", e.getStackTrace());
             indexLogStrikes.clear();
-        }
-    }
-
-    private void addStockOptions(String key) {
-        List<Instrument> optionInsts = StrategyUtil.findStrikesInstruments(nameToOptions.get(StrategyUtil.removeExchange(key)), getSpotPrice(key), 1);
-        for(Instrument s : optionInsts) {
-            oneMinuteLogInsts.put(StrategyUtil.getInstrumentKey(s), new Date());
         }
     }
 
@@ -970,7 +986,7 @@ public class NiftyStrategyService implements TickListener {
         int ind = 0;
         for (Instrument inst : fnoStocksInsts) {
             String key = StrategyUtil.getInstrumentKey(inst);
-            if(oneMinuteLogInsts.containsKey(key)) {
+            if(circuitStockOptionInsts.contains(key)) {
 //                logger.info("Skipping {} symbol for 3 minute circuit tracking as it is already being tracked every 1 minute.", key);
                 continue;
             }
@@ -990,8 +1006,11 @@ public class NiftyStrategyService implements TickListener {
                     if(data.open == data.close && data.open == data.high && data.open == data.low) {
                         // in circuit for the past 3 minutes
                         logger.info("Stock {} is in circuit for the last 3 minutes, started tracking.", key);
-                        oneMinuteLogInsts.put(key, new Date());
-                        addStockOptions(key);
+                        circuitStockOptionInsts.add(key);
+                        String optionType = q.lastPrice == q.upperCircuitLimit ? "CE" : "PE";
+                        Instrument circuitInst = StrategyUtil.findNumericalStockInstrument(nameToOptions.get(StrategyUtil.removeExchange(key)), q.lastPrice, optionType);
+                        tickerManager.subscribeTokenQuote(circuitInst.instrument_token);
+                        stockToCircuitOption.put(key, circuitInst);
                     }
                 }
             }
