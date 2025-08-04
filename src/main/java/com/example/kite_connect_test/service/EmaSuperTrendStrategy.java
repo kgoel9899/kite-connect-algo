@@ -60,9 +60,10 @@ public class EmaSuperTrendStrategy {
 
         boolean crossedUp = (ema7_prev <= ema21_prev) && (ema7_curr > ema21_curr);
         boolean crossedDown = (ema7_prev >= ema21_prev) && (ema7_curr < ema21_curr);
+        if(crossedDown) logger.info("7 EMA crossed below 21 EMA");
+        if(crossedUp) logger.info("7 EMA crossed above 21 EMA");
         this.crossedUp |= crossedUp;
         this.crossedDown |= crossedDown;
-        logger.info("CrossedUp: {}, | CrossedDown: {}", crossedUp, crossedDown);
         if(this.crossedUp && this.crossedDown) {
             if(!runningTrade.equals(TradingSignal.NONE)) {
                 // reset values if a trade is running
