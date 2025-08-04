@@ -231,21 +231,28 @@ public class EmaSuperTrendStrategy {
                     (isBuy.equals(TradingSignal.SELL) && type.equals("CE")))) {
                 operation = "SELL";
             }
-            TradeItem trade = new TradeItem();
-            trade.setTradeId("emaCross " + operation + " " + StrategyUtil.generateShortUuid());
-            trade.setIntraday(true);
-            trade.setReal(false);
-            List<LegItem> legs = new ArrayList<>();
-            LegItem leg = new LegItem();
-            leg.setInsToken(inst.instrument_token);
-            leg.setSymbol(inst.tradingsymbol);
-            leg.setExchange("NFO");
-            leg.setQty(inst.lot_size);
-            leg.setBuysell(operation);
-            legs.add(leg);
-            trade.setLegs(legs);
-            ans.add(trade);
-            ongoingTrades.add(trade.getTradeId());
+            for(int i=0;i<2;i++) {
+                TradeItem trade = new TradeItem();
+                trade.setTradeId("emaCross " + operation + " " + StrategyUtil.generateShortUuid());
+                trade.setIntraday(true);
+                trade.setReal(false);
+                if(i == 0) {
+                    trade.setStopLossRupees(-inst.lot_size * 15.0);
+                    trade.setTrailProfitRupees(inst.lot_size * 15.0);
+                    trade.setTrailSlRupees(inst.lot_size * 5.0);
+                }
+                List<LegItem> legs = new ArrayList<>();
+                LegItem leg = new LegItem();
+                leg.setInsToken(inst.instrument_token);
+                leg.setSymbol(inst.tradingsymbol);
+                leg.setExchange("NFO");
+                leg.setQty(inst.lot_size);
+                leg.setBuysell(operation);
+                legs.add(leg);
+                trade.setLegs(legs);
+                ans.add(trade);
+                ongoingTrades.add(trade.getTradeId());
+            }
         }
         return ans;
     }
