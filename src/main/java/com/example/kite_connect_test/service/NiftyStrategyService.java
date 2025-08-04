@@ -191,7 +191,10 @@ public class NiftyStrategyService implements TickListener {
     private void saveTrade(TradeItem tradeItem) {
         dynamoDbService.saveTradeInDb(tradeItem);
         ServerTradeDto serverTradeDto = convertToDto(tradeItem);
-        webSocketPublisher.sendTradeUpdate(serverTradeDto);
+        if(!tradeItem.getReal() && StrategyUtil.isDevEnv(activeProfile)) {
+            // only show real trades in prod env, to save costs
+            webSocketPublisher.sendTradeUpdate(serverTradeDto);
+        }
         activeTrades.put(tradeItem.getTradeId(), tradeItem);
         logger.info("Trade saved in DB: {}", tradeItem.getTradeId());
     }
