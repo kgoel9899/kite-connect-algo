@@ -106,6 +106,9 @@ public class StrategyUtil {
             throw new RuntimeException(e);
         }
     }
+    public static double getSpotPrice(String instrumentKey, KiteConnect kiteConnect) throws RuntimeException {
+        return getLTP(new String[]{instrumentKey}, kiteConnect).get(instrumentKey).lastPrice;
+    }
     public static String getInstrumentKey(Instrument inst) {
         return inst.exchange + ":" + inst.tradingsymbol;
     }
@@ -131,7 +134,7 @@ public class StrategyUtil {
         }
         return ans;
     }
-    public static Instrument findNumericalStockInstrument(List<Instrument> instruments, double price, String optionType) {
+    public static Instrument findSpecificInstrument(List<Instrument> instruments, double price, String optionType) {
         Instrument ans = null;
         for(Instrument inst : instruments) {
             if(!inst.instrument_type.equals(optionType)) continue;
@@ -145,11 +148,15 @@ public class StrategyUtil {
         }
         return ans;
     }
-    public static HistoricalData getPreviousCandle(KiteConnect kiteConnect, long token, int fromMinus, int toMinus) throws IOException, KiteException {
+    public static HistoricalData getPreviousCandle(KiteConnect kiteConnect, long token, int fromMinus, int toMinus, String tfCandle) throws IOException, KiteException {
         ZonedDateTime now = ZonedDateTime.now(ZoneId.of("Asia/Kolkata")).truncatedTo(ChronoUnit.MINUTES);
+        if(tfCandle.equals("5minute")) {
+            int minutes = now.getMinute();
+            int floored5Minutes = (minutes / 5) * 5;
+            now = now.withMinute(floored5Minutes).withSecond(0).withNano(0);
+        }
         ZonedDateTime from = now.minusMinutes(fromMinus); // IST
         ZonedDateTime to = now.minusMinutes(toMinus); // IST
-        int duration = fromMinus - toMinus;
         DateTimeFormatter formatter = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
         String fromDateStr = from.format(formatter); // IST
         String toDateStr = to.format(formatter); // IST
@@ -167,7 +174,7 @@ public class StrategyUtil {
                 fromDate,
                 toDate,
                 String.valueOf(token),
-                duration == 1 ? "minute" : "3minute",
+                tfCandle,
                 false, true
         );
     }

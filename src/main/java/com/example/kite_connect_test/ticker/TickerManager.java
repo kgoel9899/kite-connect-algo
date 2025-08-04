@@ -28,14 +28,19 @@ public class TickerManager {
     private final ExecutorService kiteOrderProcessor = Executors.newSingleThreadExecutor(); // Ensures 1-at-a-time
     private static final Logger logger = LoggerFactory.getLogger(TickerManager.class);
     AtomicBoolean isTickProcessing = new AtomicBoolean(false);
-
-
+    private boolean initialized = false;
 
     public void init(KiteConnect kiteConnect) throws Exception, KiteException {
         ticker = new KiteTicker(kiteConnect.getAccessToken(), kiteConnect.getApiKey());
 
         ticker.setOnConnectedListener(() -> {
             logger.trace("Ticker connected");
+            if(!initialized) {
+                initialized = true;
+                for(TickListener listener : listeners) {
+                    listener.initEmaCrossoverData();
+                }
+            }
         });
 
         ticker.setOnTickerArrivalListener(ticks -> {

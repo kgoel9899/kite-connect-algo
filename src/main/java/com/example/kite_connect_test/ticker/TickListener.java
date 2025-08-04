@@ -5,4 +5,5 @@ import com.zerodhatech.models.Order;
 public interface TickListener {
     void onLtpUpdate();
     void onOrderUpdate(Order order);
+    void initEmaCrossoverData();
 }
