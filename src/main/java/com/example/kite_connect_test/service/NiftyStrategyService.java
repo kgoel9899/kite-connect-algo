@@ -1086,6 +1086,15 @@ public class NiftyStrategyService implements TickListener {
                 activeTrades.put(trade.getTradeId(), trade);
             }
         }
+        if(!StrategyUtil.isDevEnv(activeProfile)) {
+            Map<String, TradeItem> realTrades = new HashMap<>();
+            for (TradeItem trade : activeTrades.values()) {
+                if (trade.getReal()) {
+                    realTrades.put(trade.getTradeId(), trade);
+                }
+            }
+            return realTrades.values().stream().map(this::convertToDto).collect(Collectors.toList());
+        }
         return activeTrades.values().stream().map(this::convertToDto).collect(Collectors.toList());
     }
 
