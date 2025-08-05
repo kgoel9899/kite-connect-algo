@@ -214,6 +214,13 @@ public class EmaSuperTrendStrategy {
         return new SuperTrendResult(superTrend, isUpTrend);
     }
 
+    public void resetValues() {
+        logger.info("EMA crossover strategy resetted due to some exception. Check previous logs");
+        crossedDown = false;
+        crossedUp = false;
+        runningTrade = TradingSignal.NONE;
+    }
+
     public List<TradeItem> getEmaCrossTrades(TradingSignal isBuy, String key, List<Instrument> allInsts, KiteConnect kiteConnect) {
         if(runningTrade.equals(isBuy)) {
             logger.info("There was a same crossover detected again, skipping new trades");
@@ -249,6 +256,7 @@ public class EmaSuperTrendStrategy {
                 leg.setExchange("NFO");
                 leg.setQty(inst.lot_size);
                 leg.setBuysell(operation);
+                // entry price will be set during execution
                 legs.add(leg);
                 trade.setLegs(legs);
                 ans.add(trade);
