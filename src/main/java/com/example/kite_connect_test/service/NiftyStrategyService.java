@@ -586,7 +586,8 @@ public class NiftyStrategyService implements TickListener {
                     // TODO for now assuming only 1 leg trades will come here
                     LegItem leg = trade.getLegs().get(0);
                     double ltp = tickerManager.getLtp(leg.getInsToken());
-                    if(ltp >= leg.getLimitPrice()) {
+                    if((leg.getBuysell().equals("BUY") && ltp >= leg.getLimitPrice()) ||
+                            (leg.getBuysell().equals("SELL") && ltp <= leg.getLimitPrice())) {
                         executeTrade(trade);
                         pendingOrders.remove(trade);
                     }
