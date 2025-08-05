@@ -241,10 +241,12 @@ public class NiftyStrategyService implements TickListener {
                 return false;
             }
             activeTrades.put(tradeItem.getTradeId(), tradeItem);
-            if (tradeItem.getReal()) {
-                List<LegItem> legs = tradeItem.getLegs();
-                for (LegItem leg : legs) {
+            List<LegItem> legs = tradeItem.getLegs();
+            for (LegItem leg : legs) {
+                if (tradeItem.getReal()) {
                     placeRealLegOrder(tradeItem, leg, false);
+                } else {
+                    leg.setEntryPrice(getInstLTP(leg.getInsToken()));
                 }
             }
             tradeItem.setEntryTimestamp(StrategyUtil.getTimestamp());
@@ -279,12 +281,10 @@ public class NiftyStrategyService implements TickListener {
                     return false;
                 }
                 long token = instrument.instrument_token;
-                double entryPrice = getInstLTP(token);
                 LegItem leg = new LegItem();
                 leg.setInsToken(token);
                 leg.setSymbol(instrument.tradingsymbol);
                 leg.setExchange(instrument.exchange);
-                if (!trade.getReal()) leg.setEntryPrice(entryPrice);
                 leg.setQty(legDto.getQuantity());
                 leg.setBuysell(legDto.getPosition());
                 if (legDto.getStopLossRupees() != null) leg.setStopLossRupees(-legDto.getStopLossRupees());
@@ -321,22 +321,18 @@ public class NiftyStrategyService implements TickListener {
             Instrument pe = getInstrument("NIFTY", atmStrike, "PE", "Today");
             if(pe == null) throw new Exception();
             long petoken = pe.instrument_token;
-            double ceLtp = getInstLTP(cetoken);
             LegItem ceLeg = new LegItem();
             ceLeg.setInsToken(cetoken);
             ceLeg.setSymbol(ce.tradingsymbol);
             ceLeg.setExchange("NFO");
-            if(!trade.getReal()) ceLeg.setEntryPrice(ceLtp);
             ceLeg.setQty(75);
             ceLeg.setBuysell("SELL");
             legs.add(ceLeg);
 
-            double peLtp = getInstLTP(petoken);
             LegItem peLeg = new LegItem();
             peLeg.setInsToken(petoken);
             peLeg.setSymbol(pe.tradingsymbol);
             peLeg.setExchange("NFO");
-            if(!trade.getReal()) peLeg.setEntryPrice(peLtp);
             peLeg.setQty(75);
             peLeg.setBuysell("SELL");
             legs.add(peLeg);
@@ -591,7 +587,6 @@ public class NiftyStrategyService implements TickListener {
                     LegItem leg = trade.getLegs().get(0);
                     double ltp = tickerManager.getLtp(leg.getInsToken());
                     if(ltp >= leg.getLimitPrice()) {
-                        leg.setEntryPrice(ltp);
                         executeTrade(trade);
                         pendingOrders.remove(trade);
                     }

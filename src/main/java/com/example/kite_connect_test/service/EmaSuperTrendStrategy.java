@@ -219,6 +219,7 @@ public class EmaSuperTrendStrategy {
         crossedDown = false;
         crossedUp = false;
         runningTrade = TradingSignal.NONE;
+        ongoingTrades.clear();
     }
 
     public List<TradeItem> getEmaCrossTrades(TradingSignal isBuy, String key, List<Instrument> allInsts, KiteConnect kiteConnect) {
