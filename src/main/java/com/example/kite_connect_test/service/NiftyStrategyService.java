@@ -437,6 +437,7 @@ public class NiftyStrategyService implements TickListener {
             }
         }
         activeTrades.remove(trade.getTradeId());
+        emaSupertrendStrategy.removeTradeIfItsAnEmaTrade(trade.getTradeId());
         return true;
     }
 
@@ -707,12 +708,14 @@ public class NiftyStrategyService implements TickListener {
             List<TradeItem> newTrades = new ArrayList<>();
             if(emaCross.equals(TradingSignal.BUY) && isGreen) {
                 if(emaSupertrendStrategy.ongoingTradesType().equals(TradingSignal.SELL)) {
+                    logger.info("Previously a BUY trade was placed, but now a downward crossover has been made. Exiting all the previous trades and executing SELL trades");
                     exitAllTrades(emaSupertrendStrategy.getAllTradeIds());
                     emaSupertrendStrategy.clearRunningTrades();
                 }
                 newTrades = emaSupertrendStrategy.getEmaCrossTrades(emaCross, niftyKey, nameToOptions.get(StrategyUtil.removeExchange(niftyKey)), kiteConnect);
             } else if(emaCross.equals(TradingSignal.SELL) && !isGreen) {
                 if(emaSupertrendStrategy.ongoingTradesType().equals(TradingSignal.BUY)) {
+                    logger.info("Previously a SELL trade was placed, but now an upward crossover has been made. Exiting all the previous trades and executing BUY trades");
                     exitAllTrades(emaSupertrendStrategy.getAllTradeIds());
                     emaSupertrendStrategy.clearRunningTrades();
                 }

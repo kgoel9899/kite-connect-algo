@@ -278,4 +278,11 @@ public class EmaSuperTrendStrategy {
     public void clearRunningTrades() {
         ongoingTrades.clear();
     }
+
+    public void removeTradeIfItsAnEmaTrade(String tradeId) {
+        if(ongoingTrades.contains(tradeId)) {
+            logger.info("Exited trade {} and removed from the EMA set.", tradeId);
+            ongoingTrades.remove(tradeId);
+        }
+    }
 }
