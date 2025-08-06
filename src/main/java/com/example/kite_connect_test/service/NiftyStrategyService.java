@@ -950,15 +950,15 @@ public class NiftyStrategyService implements TickListener {
                 log.setStockTaken(true);
                 int qty = (int) (50000 / high);
                 double capital = ((buysell.equals("BUY") ? high : low) * qty);
-                double one5PSl = capital * 0.015; // 1.5% SL
-                double twenty5PTp = capital * 0.025; // 2.5% TP and trail
+                double slAmt = capital * 0.008; // 0.8% SL
+                double tpAmt = capital * 0.012; // 1.2% TP and trail
                 TradeItem trade = new TradeItem();
                 trade.setTradeId("numericalStock " + StrategyUtil.generateShortUuid());
                 trade.setIntraday(true);
                 trade.setReal(false);
-                trade.setStopLossRupees(-one5PSl);
-                trade.setTrailProfitRupees(twenty5PTp);
-                trade.setTrailSlRupees(one5PSl);
+                trade.setStopLossRupees(-slAmt);
+                trade.setTrailProfitRupees(tpAmt);
+                trade.setTrailSlRupees(slAmt);
                 List<LegItem> legs = new ArrayList<>();
                 LegItem leg = new LegItem();
                 leg.setInsToken(inst.instrument_token);
