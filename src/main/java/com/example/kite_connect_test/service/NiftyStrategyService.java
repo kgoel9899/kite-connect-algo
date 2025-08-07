@@ -211,8 +211,17 @@ public class NiftyStrategyService implements TickListener {
         Order response = kiteConnect.placeOrder(legOrder, Constants.VARIETY_REGULAR);
         boolean placed = false;
         // TODO rate limit this, for exiting we can use the tick as well
+        logger.info("Sleeping for 100ms before checking the order history");
+        Thread.sleep(100);
         for (int rep = 0; rep < (isExiting ? 500 : 10); rep++) { // if exiting, try for 100 seconds otherwise 2 seconds
-            List<Order> history = kiteConnect.getOrderHistory(response.orderId);
+            List<Order> history;
+            try {
+                history = kiteConnect.getOrderHistory(response.orderId);
+            } catch(KiteException e) {
+                logger.warn("Some exception thrown while calling getOrderHistory, retrying after a delay of 50ms.");
+                Thread.sleep(50);
+                continue;
+            }
             Order last = history.get(history.size() - 1);
             if (last.status.equals("COMPLETE")) {
                 if(isExiting) leg.setExitPrice(Double.valueOf(last.averagePrice));
@@ -402,6 +411,15 @@ public class NiftyStrategyService implements TickListener {
         return null;
     }
 
+    public boolean exitAllTrades() {
+        for(TradeItem trade : activeTrades.values()) {
+            if(!exitTrade(trade)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
     public boolean exitAllTrades(List<String> tradeIds) {
         for(String id : tradeIds) {
             if(!exitTrade(id)) {
@@ -503,7 +521,6 @@ public class NiftyStrategyService implements TickListener {
 
     private void checkForTPSLAndTrail(TradeItem trade) {
         if(suppressSlCheck.get()) {
-            logger.warn("Skipping SL check, as some manual Kite order was placed.");
             return;
         }
         if(trade.getTakeProfitRupees() != null) {
@@ -615,6 +632,7 @@ public class NiftyStrategyService implements TickListener {
     @Override
     public void onOrderUpdate(Order order) {
         if("COMPLETE".equalsIgnoreCase(order.status) && !"algoOrder".equalsIgnoreCase(order.tag)) {
+            logger.info("Manual order placed on Kite, suppressing automatic SL checks");
             suppressSlCheck.set(true);
             // only for orders placed manually on kite app
             List<TradeItem> trades = new ArrayList<>(activeTrades.values());
@@ -638,6 +656,7 @@ public class NiftyStrategyService implements TickListener {
                 if(done) break;
             }
             suppressSlCheck.set(false);
+            logger.info("Manual order placed on Kite completed, turning on automatic SL checks again");
         }
     }
 

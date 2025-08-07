@@ -90,6 +90,15 @@ public class KiteController {
         return strategyService.getAllTrades(true);
     }
 
+    @PostMapping("/exit-all-trades")
+    public ResponseEntity<String> exitAllTrades() {
+        if (strategyService.exitAllTrades()) {
+            return ResponseEntity.ok("All trades exited successfully.");
+        } else {
+            return ResponseEntity.status(HttpStatus.BAD_REQUEST).body("Failed to exit all trades.");
+        }
+    }
+
     @PostMapping("/set-token")
     public ResponseEntity<?> setToken(@RequestBody Map<String, String> body) {
         String token = body.get("requestToken");

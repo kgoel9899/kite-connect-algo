@@ -101,6 +101,19 @@
           transform: rotate(20deg);
         }
 
+        .close-all-icon {
+          margin-left: 8px;
+          cursor: pointer;
+          font-size: 16px;
+          color: #007bff;
+          user-select: none;
+          transition: transform 0.2s;
+        }
+
+        .close-all-icon:hover {
+          transform: rotate(20deg);
+        }
+
     </style>
 </head>
 <body>
@@ -170,6 +183,7 @@
         <h2>
             Trade History
             <span class="refresh-icon" onclick="refreshAllTrades()" title="Refresh All Trades">🔄</span>
+            <span class="close-all-icon" onclick="closeAllTrades()" title="Close All Trades">❌</span>
         </h2>
         <div>
             <table id="tradeLog">
@@ -514,6 +528,25 @@
           alert("Error refreshing trades.");
         });
     }
+
+    function closeAllTrades() {
+      if (!confirm("Are you sure you want to close ALL trades?")) return;
+
+      fetch('/api/strategy/exit-all-trades', {
+        method: 'POST'
+      })
+        .then(res => {
+          if (res.ok) {
+            alert("All trades exited successfully.");
+          } else {
+            return res.text().then(msg => alert("Failed to exit all trades: " + msg));
+          }
+        })
+        .catch(err => {
+          alert("Error while exiting all trades.");
+        });
+    }
+
 
     function setRequestToken() {
       const token = document.getElementById("manualToken").value;
