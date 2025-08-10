@@ -211,8 +211,8 @@ public class NiftyStrategyService implements TickListener {
         Order response = kiteConnect.placeOrder(legOrder, Constants.VARIETY_REGULAR);
         boolean placed = false;
         // TODO rate limit this, for exiting we can use the tick as well
-        logger.info("Sleeping for 100ms before checking the order history");
-        Thread.sleep(100);
+        logger.info("Sleeping for 50ms before checking the order history");
+        Thread.sleep(50);
         for (int rep = 0; rep < (isExiting ? 500 : 10); rep++) { // if exiting, try for 100 seconds otherwise 2 seconds
             List<Order> history;
             try {
@@ -728,6 +728,9 @@ public class NiftyStrategyService implements TickListener {
             if(emaCross.equals(TradingSignal.BUY) && isGreen) {
                 if(emaSupertrendStrategy.ongoingTradesType().equals(TradingSignal.SELL)) {
                     logger.info("Previously a BUY trade was placed, but now a downward crossover has been made. Exiting all the previous trades and executing SELL trades");
+                    for(String id : emaSupertrendStrategy.getAllTradeIds()) {
+                        logger.info("To be exited ema trades: {}", id);
+                    }
                     exitAllTrades(emaSupertrendStrategy.getAllTradeIds());
                     emaSupertrendStrategy.clearRunningTrades();
                 }
@@ -735,6 +738,9 @@ public class NiftyStrategyService implements TickListener {
             } else if(emaCross.equals(TradingSignal.SELL) && !isGreen) {
                 if(emaSupertrendStrategy.ongoingTradesType().equals(TradingSignal.BUY)) {
                     logger.info("Previously a SELL trade was placed, but now an upward crossover has been made. Exiting all the previous trades and executing BUY trades");
+                    for(String id : emaSupertrendStrategy.getAllTradeIds()) {
+                        logger.info("To be exited ema trades: {}", id);
+                    }
                     exitAllTrades(emaSupertrendStrategy.getAllTradeIds());
                     emaSupertrendStrategy.clearRunningTrades();
                 }
@@ -907,7 +913,7 @@ public class NiftyStrategyService implements TickListener {
                 double tenPSl = capital * 0.1;
                 double twentyPTp = capital * 0.2;
                 TradeItem trade = new TradeItem();
-                trade.setTradeId(StrategyUtil.generateShortUuid());
+                trade.setTradeId("numericalOption_" + tradeInst.tradingsymbol + "_" + StrategyUtil.generateShortUuid());
                 trade.setIntraday(true);
                 trade.setReal(false);
                 trade.setStopLossRupees(-tenPSl);
@@ -939,15 +945,15 @@ public class NiftyStrategyService implements TickListener {
                 logger.info("Stock {} is in circuit, placing a limit order of option {} at {}", inst.tradingsymbol, tradeInst.tradingsymbol, optionHigh);
                 int lot = tradeInst.lot_size;
                 double capital = optionHigh * lot;
-                double tenPSl = capital * 0.1;
-                double twentyPTp = capital * 0.2;
+                double fivePSl = capital * 0.05;
+                double tenPTp = capital * 0.1;
                 TradeItem trade = new TradeItem();
-                trade.setTradeId("numericalCircuit " + StrategyUtil.generateShortUuid());
+                trade.setTradeId("circuit_" + inst.tradingsymbol + "_" + StrategyUtil.generateShortUuid());
                 trade.setIntraday(true);
                 trade.setReal(false);
-                trade.setStopLossRupees(-tenPSl);
-                trade.setTrailProfitRupees(twentyPTp);
-                trade.setTrailSlRupees(tenPSl);
+                trade.setStopLossRupees(-fivePSl);
+                trade.setTrailProfitRupees(tenPTp);
+                trade.setTrailSlRupees(fivePSl);
                 List<LegItem> legs = new ArrayList<>();
                 LegItem leg = new LegItem();
                 leg.setInsToken(tradeInst.instrument_token);
@@ -972,7 +978,7 @@ public class NiftyStrategyService implements TickListener {
                 double slAmt = capital * 0.008; // 0.8% SL
                 double tpAmt = capital * 0.012; // 1.2% TP and trail
                 TradeItem trade = new TradeItem();
-                trade.setTradeId("numericalStock " + StrategyUtil.generateShortUuid());
+                trade.setTradeId("numericalStock_" + inst.tradingsymbol + "_" + StrategyUtil.generateShortUuid());
                 trade.setIntraday(true);
                 trade.setReal(false);
                 trade.setStopLossRupees(-slAmt);

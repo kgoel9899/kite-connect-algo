@@ -241,6 +241,12 @@ public class EmaSuperTrendStrategy {
                 operation = "SELL";
             }
             for(int i=0;i<2;i++) {
+                if(operation.equals("SELL")) {
+                    if(i == 0) {
+                        // no SL, TP for SELL orders
+                        continue;
+                    }
+                }
                 TradeItem trade = new TradeItem();
                 trade.setTradeId("emaCross " + operation + " " + StrategyUtil.generateShortUuid());
                 trade.setIntraday(true);
