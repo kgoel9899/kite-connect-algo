@@ -947,15 +947,16 @@ public class NiftyStrategyService implements TickListener {
                 logger.info("Stock {} is in circuit, placing a limit order of option {} at {}", inst.tradingsymbol, tradeInst.tradingsymbol, optionHigh);
                 int lot = tradeInst.lot_size;
                 double capital = optionHigh * lot;
-                double slAmt = capital * 0.05;
+                double slAmt = capital * 0.08; // giving some room
                 double tpAmt = capital * 0.1;
+                double trailSlAmt = tpAmt / 2;
                 TradeItem trade = new TradeItem();
                 trade.setTradeId("circuit_" + inst.tradingsymbol + "_" + StrategyUtil.generateShortUuid());
                 trade.setIntraday(true);
                 trade.setReal(false);
                 trade.setStopLossRupees(-slAmt);
                 trade.setTrailProfitRupees(tpAmt);
-                trade.setTrailSlRupees(slAmt);
+                trade.setTrailSlRupees(trailSlAmt);
                 List<LegItem> legs = new ArrayList<>();
                 LegItem leg = new LegItem();
                 leg.setInsToken(tradeInst.instrument_token);
