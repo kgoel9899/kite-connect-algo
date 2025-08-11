@@ -913,7 +913,7 @@ public class NiftyStrategyService implements TickListener {
                 double tenPSl = capital * 0.1;
                 double twentyPTp = capital * 0.2;
                 TradeItem trade = new TradeItem();
-                trade.setTradeId("numericalOption_" + tradeInst.tradingsymbol + "_" + StrategyUtil.generateShortUuid());
+                trade.setTradeId("option_" + tradeInst.tradingsymbol + "_" + StrategyUtil.generateShortUuid());
                 trade.setIntraday(true);
                 trade.setReal(false);
                 trade.setStopLossRupees(-tenPSl);
@@ -935,25 +935,27 @@ public class NiftyStrategyService implements TickListener {
                 tradeInst = stockToCircuitOption.get(key);
                 double optionHigh = tickerManager.getHighPrice(tradeInst.instrument_token);
                 if(optionHigh < 0.01) {
-                    logger.warn("Stock {} is in circuit, but the option {} high is: {}, probably tick has not arrived yet, skipping it in this run.", inst.tradingsymbol, tradeInst.tradingsymbol, optionHigh);
+                    stockToCircuitOption.remove(key);
+                    logger.warn("Stock {} is in circuit, but the option {} high is: {}, probably tick has not arrived yet, won't be placing orders for it.", inst.tradingsymbol, tradeInst.tradingsymbol, optionHigh);
                     continue;
                 }
                 if(optionHigh == tickerManager.getLtp(tradeInst.instrument_token)) {
-                    logger.warn("Stock {} is in circuit, and the option {} high is: {} same as ltp, skipping it in this run.", inst.tradingsymbol, tradeInst.tradingsymbol, optionHigh);
+                    stockToCircuitOption.remove(key);
+                    logger.warn("Stock {} is in circuit, and the option {} high is: {} same as ltp, won't be placing orders for it.", inst.tradingsymbol, tradeInst.tradingsymbol, optionHigh);
                     continue;
                 }
                 logger.info("Stock {} is in circuit, placing a limit order of option {} at {}", inst.tradingsymbol, tradeInst.tradingsymbol, optionHigh);
                 int lot = tradeInst.lot_size;
                 double capital = optionHigh * lot;
-                double fivePSl = capital * 0.05;
-                double tenPTp = capital * 0.1;
+                double slAmt = capital * 0.05;
+                double tpAmt = capital * 0.1;
                 TradeItem trade = new TradeItem();
                 trade.setTradeId("circuit_" + inst.tradingsymbol + "_" + StrategyUtil.generateShortUuid());
                 trade.setIntraday(true);
                 trade.setReal(false);
-                trade.setStopLossRupees(-fivePSl);
-                trade.setTrailProfitRupees(tenPTp);
-                trade.setTrailSlRupees(fivePSl);
+                trade.setStopLossRupees(-slAmt);
+                trade.setTrailProfitRupees(tpAmt);
+                trade.setTrailSlRupees(slAmt);
                 List<LegItem> legs = new ArrayList<>();
                 LegItem leg = new LegItem();
                 leg.setInsToken(tradeInst.instrument_token);
@@ -978,7 +980,7 @@ public class NiftyStrategyService implements TickListener {
                 double slAmt = capital * 0.008; // 0.8% SL
                 double tpAmt = capital * 0.012; // 1.2% TP and trail
                 TradeItem trade = new TradeItem();
-                trade.setTradeId("numericalStock_" + inst.tradingsymbol + "_" + StrategyUtil.generateShortUuid());
+                trade.setTradeId("stock_" + inst.tradingsymbol + "_" + StrategyUtil.generateShortUuid());
                 trade.setIntraday(true);
                 trade.setReal(false);
                 trade.setStopLossRupees(-slAmt);
