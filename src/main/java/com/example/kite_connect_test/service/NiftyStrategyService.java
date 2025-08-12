@@ -759,9 +759,8 @@ public class NiftyStrategyService implements TickListener {
         }
     }
 
-    @Scheduled(cron = "1 * 0-8 * * *", zone = "Asia/Kolkata")
-    @Scheduled(cron = "1 16-59 9 * * *", zone = "Asia/Kolkata")
-    @Scheduled(cron = "1 * 10-23 * * *", zone = "Asia/Kolkata")
+    @Scheduled(cron = "1 15-59 9 * * *", zone = "Asia/Kolkata")
+    @Scheduled(cron = "1 * 10-15 * * *", zone = "Asia/Kolkata")
     public void initNumericalStrategyData() {
         try {
             if (numericalDataInitialized) {
@@ -823,9 +822,8 @@ public class NiftyStrategyService implements TickListener {
         }
     }
 
-    @Scheduled(cron = "1 * 0-8 * * *", zone = "Asia/Kolkata")
-    @Scheduled(cron = "1 16-59 9 * * *", zone = "Asia/Kolkata")
-    @Scheduled(cron = "1 * 10-23 * * *", zone = "Asia/Kolkata")
+    @Scheduled(cron = "1 15-59 9 * * *", zone = "Asia/Kolkata")
+    @Scheduled(cron = "1 * 10-15 * * *", zone = "Asia/Kolkata")
     public void executeNumericalStrategyTrades() {
         if (!numericalDataInitialized) {
             return;
@@ -935,8 +933,7 @@ public class NiftyStrategyService implements TickListener {
                     continue;
                 }
                 if(optionHigh == tickerManager.getLtp(tradeInst.instrument_token)) {
-                    stockToCircuitOption.remove(key);
-                    logger.warn("Stock {} is in circuit, and the option {} high is: {} same as ltp, won't be placing orders for it.", inst.tradingsymbol, tradeInst.tradingsymbol, optionHigh);
+                    logger.warn("Stock {} is in circuit, and the option {} high is: {} same as ltp, skipping it in this run.", inst.tradingsymbol, tradeInst.tradingsymbol, optionHigh);
                     continue;
                 }
                 logger.info("Stock {} is in circuit, placing a limit order of option {} at {}", inst.tradingsymbol, tradeInst.tradingsymbol, optionHigh);
@@ -1041,9 +1038,9 @@ public class NiftyStrategyService implements TickListener {
         }, 0, 150, TimeUnit.MILLISECONDS);
     }
 
-    @Scheduled(cron = "4 * 0-8 * * *", zone = "Asia/Kolkata")
-    @Scheduled(cron = "4 16-59 9 * * *", zone = "Asia/Kolkata")
-    @Scheduled(cron = "4 * 10-23 * * *", zone = "Asia/Kolkata")
+//    @Scheduled(cron = "4 * 0-8 * * *", zone = "Asia/Kolkata")
+//    @Scheduled(cron = "4 16-59 9 * * *", zone = "Asia/Kolkata")
+//    @Scheduled(cron = "4 * 10-23 * * *", zone = "Asia/Kolkata")
     public void logIndexAndOptionCandles() {
         try {
             String[] keys = new String[]{"NSE:NIFTY 50", "BSE:SENSEX"};
@@ -1065,7 +1062,8 @@ public class NiftyStrategyService implements TickListener {
         }
     }
 
-    @Scheduled(cron = "20 */3 0-23 * * *", zone = "Asia/Kolkata") // Every 3 mins at 20 sec
+    @Scheduled(cron = "20 15-59/3 9 * * *", zone = "Asia/Kolkata")
+    @Scheduled(cron = "20 0/3 10-15 * * *", zone = "Asia/Kolkata")
     public void runEvery3MinAndFetchLast3Candles() {
         String[] keys = new String[fnoStocksInsts.size()];
         int ind = 0;
