@@ -455,8 +455,6 @@ public class NiftyStrategyService implements TickListener {
                 exitLeg(trade.getTradeId(), i);
             }
         }
-        activeTrades.remove(trade.getTradeId());
-        emaSupertrendStrategy.removeTradeIfItsAnEmaTrade(trade.getTradeId());
         return true;
     }
 
@@ -476,6 +474,7 @@ public class NiftyStrategyService implements TickListener {
         saveTrade(trade);
         if(!open) {
             activeTrades.remove(trade.getTradeId());
+            emaSupertrendStrategy.removeTradeIfItsAnEmaTrade(trade.getTradeId());
             logger.info("Trade {} is completely exited", trade.getTradeId());
         }
     }
