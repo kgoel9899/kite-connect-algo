@@ -21,6 +21,7 @@ public class EmaSuperTrendStrategy {
 
     private boolean crossedUp = false;
     private boolean crossedDown = false;
+    private int times = 0;
     private TradingSignal runningTrade = TradingSignal.NONE;
     private final List<String> ongoingTrades = new ArrayList<>();
     private final List<Double> closes = new ArrayList<>();
@@ -227,6 +228,10 @@ public class EmaSuperTrendStrategy {
             logger.info("There was a same crossover detected again, skipping new trades");
             return new ArrayList<>();
         }
+        if(times == 3) {
+            logger.warn("Max limit {} reached for ema crossover trades, no more trades now", times);
+            return new ArrayList<>();
+        }
         // reset values
         crossedDown = false;
         crossedUp = false;
@@ -270,6 +275,7 @@ public class EmaSuperTrendStrategy {
                 ongoingTrades.add(trade.getTradeId());
             }
         }
+        times++;
         return ans;
     }
 
