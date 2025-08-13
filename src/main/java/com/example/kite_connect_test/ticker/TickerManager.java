@@ -10,18 +10,17 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 
-import java.util.ArrayList;
-import java.util.List;
-import java.util.Map;
-import java.util.Set;
+import java.util.*;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.stream.Collectors;
 
 @Component
 public class TickerManager {
 
     private KiteTicker ticker;
     private final Set<Long> subscribedTokens = ConcurrentHashMap.newKeySet();
+    private final Set<Long> quoteTokens = ConcurrentHashMap.newKeySet();
     private final Map<Long, MyOHLC> latestTicks = new ConcurrentHashMap<>();
     private final List<TickListener> listeners = new CopyOnWriteArrayList<>();
     private final BlockingQueue<Order> orderUpdates = new LinkedBlockingQueue<>();
@@ -38,16 +37,50 @@ public class TickerManager {
             if(!initialized) {
                 initialized = true;
                 for(TickListener listener : listeners) {
+                    listener.initNumericalStrategyData();
                     listener.initEmaCrossoverData();
                 }
             }
         });
 
         ticker.setOnTickerArrivalListener(ticks -> {
+            ArrayList<Long> toUpdateTokens = new ArrayList<>();
             for (Tick tick : ticks) {
                 long token = tick.getInstrumentToken();
-                latestTicks.put(token, new MyOHLC(tick.getOpenPrice(), tick.getHighPrice(), tick.getLowPrice(), tick.getClosePrice(), tick.getLastTradedPrice()));
+                MyOHLC ohlc = latestTicks.get(token);
+                if(quoteTokens.contains(token)) {
+                    ohlc.setOpen(tick.getOpenPrice());
+                    ohlc.setHigh(tick.getHighPrice());
+                    ohlc.setLow(tick.getLowPrice());
+                    ohlc.setClose(tick.getClosePrice());
+                    ohlc.setLtp(tick.getLastTradedPrice());
+                    toUpdateTokens.add(token);
+                } else {
+                    double ltp = tick.getLastTradedPrice();
+                    ohlc.setHigh(Math.max(ohlc.getHigh(), ltp));
+                    ohlc.setLow(Math.min(ohlc.getLow(), ltp));
+                    ohlc.setLtp(ltp);
+                }
             }
+            if(!toUpdateTokens.isEmpty()) {
+                logger.info("Modified {} number of tokens ticks from modeQuote to modeLTP", toUpdateTokens.size());
+                toUpdateTokens.forEach(quoteTokens::remove);
+                unsubscribeToken(toUpdateTokens);
+                subscribeToken(toUpdateTokens);
+            }
+            // TODO use this if you see any throttling or dropped messages.
+//            // Switch tokens from modeQuote → modeLTP in batches
+//            for (int i = 0; i < toUpdateTokens.size(); i += BATCH_SIZE) {
+//                List<Long> batch = toUpdateTokens.subList(i, Math.min(i + BATCH_SIZE, toUpdateTokens.size()));
+//                quoteTokens.removeAll(batch);
+//                unsubscribeToken(new ArrayList<>(batch));
+//                subscribeToken(new ArrayList<>(batch)); // sets modeLTP
+//                try {
+//                    Thread.sleep(20); // optional small pause to avoid WebSocket overload
+//                } catch (InterruptedException e) {
+//                    Thread.currentThread().interrupt();
+//                }
+//            }
             if (!isTickProcessing.compareAndSet(false, true)) {
                 // Already running, skip this invocation
                 return;
@@ -96,16 +129,36 @@ public class TickerManager {
     public void subscribeToken(long token) {
         if (subscribedTokens.add(token)) {
             ArrayList<Long> tok = new ArrayList<>(List.of(token));
+            if(!latestTicks.containsKey(token)) {
+                latestTicks.put(token, new MyOHLC());
+            }
             ticker.subscribe(tok);
             ticker.setMode(tok, KiteTicker.modeLTP);
         }
     }
 
-    public void subscribeTokenQuote(long token) {
-        if (subscribedTokens.add(token)) {
-            ArrayList<Long> tok = new ArrayList<>(List.of(token));
-            ticker.subscribe(tok);
-            ticker.setMode(tok, KiteTicker.modeQuote);
+    public void subscribeToken(ArrayList<Long> tokens) {
+        // Filter only tokens not yet subscribed
+        ArrayList<Long> newTokens = tokens.stream()
+                .filter(subscribedTokens::add) // add() returns false if already present
+                .peek(token -> latestTicks.computeIfAbsent(token, t -> new MyOHLC()))
+                .collect(Collectors.toCollection(ArrayList::new));
+        if (!newTokens.isEmpty()) {
+            ticker.subscribe(newTokens);
+            ticker.setMode(newTokens, KiteTicker.modeLTP);
+        }
+    }
+
+    public void subscribeTokenQuote(ArrayList<Long> tokens) {
+        // Filter only tokens not yet subscribed
+        ArrayList<Long> newTokens = tokens.stream()
+                .filter(subscribedTokens::add) // add() returns false if already present
+                .peek(token -> latestTicks.computeIfAbsent(token, t -> new MyOHLC()))
+                .collect(Collectors.toCollection(ArrayList::new));
+        quoteTokens.addAll(tokens);
+        if (!newTokens.isEmpty()) {
+            ticker.subscribe(newTokens);
+            ticker.setMode(newTokens, KiteTicker.modeQuote);
         }
     }
 
@@ -115,12 +168,13 @@ public class TickerManager {
         }
     }
 
-    public void addListener(TickListener listener) {
-        listeners.add(listener);
+    public void unsubscribeToken(ArrayList<Long> tokens) {
+        tokens.forEach(subscribedTokens::remove);
+        ticker.unsubscribe(tokens);
     }
 
-    public void removeListener(TickListener listener) {
-        listeners.remove(listener);
+    public void addListener(TickListener listener) {
+        listeners.add(listener);
     }
 
     public Double getLtp(long token) {
