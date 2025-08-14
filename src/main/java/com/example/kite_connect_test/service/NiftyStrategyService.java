@@ -420,7 +420,7 @@ public class NiftyStrategyService implements TickListener {
         return true;
     }
 
-    public boolean exitAllTrades(List<String> tradeIds) {
+    public boolean exitAllTrades(Set<String> tradeIds) {
         List<String> ids = new ArrayList<>(tradeIds);
         for(String id : ids) {
             if(!exitTrade(id)) {
@@ -638,6 +638,7 @@ public class NiftyStrategyService implements TickListener {
             List<TradeItem> trades = new ArrayList<>(activeTrades.values());
             for(TradeItem trade : trades) {
                 if(!trade.getReal()) continue;
+                if(trade.getExitTimestamp() != null) continue;
                 boolean done = false;
                 for(LegItem leg : trade.getLegs()) {
                     if(leg.getExitPrice() != null) continue;
@@ -740,21 +741,19 @@ public class NiftyStrategyService implements TickListener {
                 }
                 newTrades = emaSupertrendStrategy.getEmaCrossTrades(emaCross, niftyKey, nameToOptions.get(StrategyUtil.removeExchange(niftyKey)), kiteConnect);
             }
+            int failedCount = 0;
             for(int i=0;i<newTrades.size();i++) {
                 if(!executeTrade(newTrades.get(i))) {
-                    logger.error("Exiting all EMA crossover placed trades due to some exception.");
-                    for(int j=0;j<i;j++) {
-                        exitTrade(newTrades.get(j));
-                    }
-                    emaSupertrendStrategy.resetValues();
-                    throw new Exception(newTrades.get(i).getTradeId());
+                    failedCount++;
                 }
+            }
+            if(failedCount == newTrades.size()) {
+                logger.warn("All ema trades did not get executed, resetting the values to take future trades properly.");
+                emaSupertrendStrategy.resetValues();
             }
         } catch (IOException | KiteException e) {
             logger.error("Unable to fetch 5 minute candle for ema crossover strategy, can't place any orders related to this now.");
             emaCrossoverInitialized = false;
-        } catch (Exception e) {
-            logger.error("Unable to execute the ema cross trade {}. Stack {}", e.getMessage(), e.getStackTrace());
         }
     }
 

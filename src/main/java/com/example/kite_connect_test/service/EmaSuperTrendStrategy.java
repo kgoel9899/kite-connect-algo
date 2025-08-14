@@ -23,7 +23,7 @@ public class EmaSuperTrendStrategy {
     private boolean crossedDown = false;
     private int times = 0;
     private TradingSignal runningTrade = TradingSignal.NONE;
-    private final List<String> ongoingTrades = new ArrayList<>();
+    private final Set<String> ongoingTrades = new HashSet<>();
     private final List<Double> closes = new ArrayList<>();
     private final List<Double> highs = new ArrayList<>();
     private final List<Double> lows = new ArrayList<>();
@@ -283,7 +283,7 @@ public class EmaSuperTrendStrategy {
         return runningTrade;
     }
 
-    public List<String> getAllTradeIds() {
+    public Set<String> getAllTradeIds() {
         return ongoingTrades;
     }
 

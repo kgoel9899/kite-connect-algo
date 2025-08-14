@@ -66,6 +66,9 @@ public class StrategyUtil {
         return params;
     }
     public static boolean isMarginEnough(TradeItem tradeItem, KiteConnect kiteConnect) {
+        if(!tradeItem.getReal()) {
+            return true;
+        }
         List<MarginCalculationParams> params = new ArrayList<>();
         for(LegItem leg : tradeItem.getLegs()) {
             MarginCalculationParams param = mapLegToMarginParams(leg, tradeItem.getIntraday());
