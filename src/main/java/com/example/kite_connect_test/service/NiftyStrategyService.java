@@ -773,7 +773,7 @@ public class NiftyStrategyService implements TickListener {
                 keyToInst.put(key, inst);
             }
             // to reduce network calls, subscribe all at once
-            ArrayList<Long> tokensToSubscribe = new ArrayList<>();
+            Set<Long> tokensToSubscribe = new HashSet<>();
             Map<String, Quote> quotes = StrategyUtil.getQuote(keys, kiteConnect);
             for (String s : keys) {
                 Instrument inst = keyToInst.get(s);
@@ -793,15 +793,16 @@ public class NiftyStrategyService implements TickListener {
                 double high = quotes.get(s).ohlc.high;
                 double low = quotes.get(s).ohlc.low;
                 if(high > p3h || low < p3l) {
-                    logger.info("Stock {} already moved more than 3%, not tracking anything", inst.tradingsymbol);
-                    // if stock already moved more than 3%, ignore that
+                    // if stock already moved more than 3%, track only for circuit limits
+                    logger.info("Stock {} already moved more than 3%, not tracking numerical. Just track for circuit limits", inst.tradingsymbol);
+                    numericalStratInsts.put(inst, new NumericalLog(true, null, null, null, null));
+                    // stockTaken = true, because it already moved more than 3%, I don't want to trade stock in intraday
                 } else if(high > p2h || low < p2l) {
                     // 3% tracking
                     logger.info("Stock {} already moved more than 2%, tracking only for 3%", inst.tradingsymbol);
                     tokensToSubscribe.add(p3hInst.instrument_token);
                     tokensToSubscribe.add(p3lInst.instrument_token);
                     numericalStratInsts.put(inst, new NumericalLog(false, null, null, p3lInst, p3hInst));
-                    tokensToSubscribe.add(inst.instrument_token);
                 } else {
                     logger.info("Stock {} moved less than 2%, tracking for 2% and 3%", inst.tradingsymbol);
                     tokensToSubscribe.add(p2hInst.instrument_token);
@@ -809,10 +810,11 @@ public class NiftyStrategyService implements TickListener {
                     tokensToSubscribe.add(p3hInst.instrument_token);
                     tokensToSubscribe.add(p3lInst.instrument_token);
                     numericalStratInsts.put(inst, new NumericalLog(false, p2lInst, p2hInst, p3lInst, p3hInst));
-                    tokensToSubscribe.add(inst.instrument_token);
                 }
+                tokensToSubscribe.add(inst.instrument_token);
             }
-            tickerManager.subscribeTokenQuote(tokensToSubscribe);
+            ArrayList<Long> tokensList = new ArrayList<>(tokensToSubscribe);
+            tickerManager.subscribeTokenQuote(tokensList);
             numericalDataInitialized = true;
         } catch(Exception e) {
             logger.error("Error initializing numerical strategy data {}" , e.getStackTrace());
@@ -1085,12 +1087,12 @@ public class NiftyStrategyService implements TickListener {
                     HistoricalData data = prev.dataArrayList.get(0);
                     if(data.open == data.close && data.open == data.high && data.open == data.low) {
                         // in circuit for the past 3 minutes
-                        logger.info("Stock {} is in circuit for the last 3 minutes, started tracking.", key);
                         circuitStockOptionInsts.add(key);
                         String optionType = q.lastPrice == q.upperCircuitLimit ? "CE" : "PE";
                         Instrument circuitInst = StrategyUtil.findSpecificInstrument(nameToOptions.get(StrategyUtil.removeExchange(key)), q.lastPrice, optionType);
                         tickerManager.subscribeTokenQuote(new ArrayList<>(List.of(circuitInst.instrument_token)));
                         stockToCircuitOption.put(key, circuitInst);
+                        logger.info("Stock {} is in circuit for the last 3 minutes, started tracking its option {}.", key, circuitInst.tradingsymbol);
                     }
                 }
             }
