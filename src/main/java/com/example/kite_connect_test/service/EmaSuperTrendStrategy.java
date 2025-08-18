@@ -275,8 +275,11 @@ public class EmaSuperTrendStrategy {
                 ongoingTrades.add(trade.getTradeId());
             }
         }
-        times++;
         return ans;
+    }
+
+    public void successfulTradesExecution() {
+        times++;
     }
 
     public TradingSignal ongoingTradesType() {

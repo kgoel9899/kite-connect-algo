@@ -12,10 +12,10 @@ public class MyOHLC {
     double close;
     double ltp;
     public MyOHLC() {
-        open = 0;
-        high = 0;
+        open = -1;
+        high = -1;
         low = Integer.MAX_VALUE;
-        close = 0;
+        close = -1;
         ltp = -1;
     }
     public void updateHigh(double p) {

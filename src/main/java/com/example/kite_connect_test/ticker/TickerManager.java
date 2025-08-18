@@ -4,7 +4,6 @@ import com.example.kite_connect_test.model.MyOHLC;
 import com.example.kite_connect_test.service.CandleService;
 import com.zerodhatech.kiteconnect.KiteConnect;
 import com.zerodhatech.kiteconnect.kitehttp.exceptions.KiteException;
-import com.zerodhatech.models.OHLC;
 import com.zerodhatech.models.Order;
 import com.zerodhatech.models.Quote;
 import com.zerodhatech.models.Tick;
@@ -199,27 +198,22 @@ public class TickerManager {
     }
 
     public double getLtp(long token) {
-        if(!latestTicks.containsKey(token)) return 0;
         return latestTicks.get(token).getLtp();
     }
 
     public double getHighPrice(long token) {
-        if(!latestTicks.containsKey(token)) return 0;
         return latestTicks.get(token).getHigh();
     }
 
     public double getLowPrice(long token) {
-        if(!latestTicks.containsKey(token)) return 0;
         return latestTicks.get(token).getLow();
     }
 
     public double getOpenPrice(long token) {
-        if(!latestTicks.containsKey(token)) return 0;
         return latestTicks.get(token).getOpen();
     }
 
     public double getClosePrice(long token) {
-        if(!latestTicks.containsKey(token)) return 0;
         return latestTicks.get(token).getClose();
     }
 }

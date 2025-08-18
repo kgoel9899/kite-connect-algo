@@ -377,8 +377,8 @@ public class NiftyStrategyService implements TickListener {
     private double getInstLTP(long token) {
         tickerManager.subscribeToken(token);
         for (int i = 0; i < 10; i++) { // Retry for ~1000ms max
-            Double ltp = tickerManager.getLtp(token);
-            if (ltp != null) return ltp;
+            double ltp = tickerManager.getLtp(token);
+            if (ltp > 0) return ltp;
             try {
                 Thread.sleep(100); // Wait for tick
             } catch (InterruptedException e) {
@@ -756,6 +756,8 @@ public class NiftyStrategyService implements TickListener {
             if(failedCount == newTotal) {
                 logger.warn("All ema trades did not get executed, resetting the values to take future trades properly.");
                 emaSupertrendStrategy.resetValues();
+            } else {
+                emaSupertrendStrategy.successfulTradesExecution();
             }
         } catch (IOException | KiteException e) {
             logger.error("Unable to fetch 5 minute candle for ema crossover strategy, can't place any orders related to this now.");
@@ -903,17 +905,16 @@ public class NiftyStrategyService implements TickListener {
         }
         Set<Instrument> pendingNumericalCopy = new HashSet<>(pendingNumericalOptionInsts);
         for (Instrument tradeInst : pendingNumericalCopy) {
-            double tempOptionHigh = tickerManager.getHighPrice(tradeInst.instrument_token);
-            if (tempOptionHigh < 0.01) {
-                logger.warn("Stock {} is trading around 2-3% levels, but the option {} high is: {}, probably tick has not arrived yet, skipping it in this run.", tradeInst.name, tradeInst.tradingsymbol, tempOptionHigh);
+            double optionHigh = tickerManager.getHighPrice(tradeInst.instrument_token);
+            if (optionHigh < 0.01) {
+                logger.warn("Stock {} is trading around 2-3% levels, but the option {} high is: {}, probably tick has not arrived yet, skipping it in this run.", tradeInst.name, tradeInst.tradingsymbol, optionHigh);
                 continue;
             }
-            if (tempOptionHigh == tickerManager.getLtp(tradeInst.instrument_token)) {
-                logger.warn("Stock {} is trading around 2-3% levels, and the option {} high is: {} same as ltp, skipping it in this run.", tradeInst.name, tradeInst.tradingsymbol, tempOptionHigh);
+            if (optionHigh == tickerManager.getLtp(tradeInst.instrument_token)) {
+                logger.warn("Stock {} is trading around 2-3% levels, and the option {} high is: {} same as ltp, skipping it in this run.", tradeInst.name, tradeInst.tradingsymbol, optionHigh);
                 continue;
             }
             pendingNumericalOptionInsts.remove(tradeInst);
-            double optionHigh = tickerManager.getHighPrice(tradeInst.instrument_token);
             logger.info("Stock {} is trading around 2-3% levels, placing a limit order of option {} at {}", tradeInst.name, tradeInst.tradingsymbol, optionHigh);
             int lot = tradeInst.lot_size;
             double capital = optionHigh * lot;
