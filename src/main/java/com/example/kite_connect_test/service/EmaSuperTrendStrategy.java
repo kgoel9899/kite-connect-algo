@@ -31,7 +31,7 @@ public class EmaSuperTrendStrategy {
 
     public void initialize(long token, KiteConnect kite) {
         try {
-            HistoricalData candles = StrategyUtil.getPreviousCandle(kite, token, 7200, 0, "5minute"); // 5 days before starting
+            HistoricalData candles = StrategyUtil.getPreviousCandle(kite, token, 8640, 0, "5minute"); // 6 days before starting
             for (HistoricalData candle : candles.dataArrayList) {
                 closes.add(candle.close);
                 highs.add(candle.high);

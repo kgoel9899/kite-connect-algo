@@ -3,7 +3,9 @@ package com.example.kite_connect_test.ticker;
 import com.example.kite_connect_test.model.MyOHLC;
 import com.zerodhatech.kiteconnect.KiteConnect;
 import com.zerodhatech.kiteconnect.kitehttp.exceptions.KiteException;
+import com.zerodhatech.models.OHLC;
 import com.zerodhatech.models.Order;
+import com.zerodhatech.models.Quote;
 import com.zerodhatech.models.Tick;
 import com.zerodhatech.ticker.KiteTicker;
 import org.slf4j.Logger;
@@ -57,9 +59,11 @@ public class TickerManager {
                     toUpdateTokens.add(token);
                 } else {
                     double ltp = tick.getLastTradedPrice();
-                    ohlc.setHigh(Math.max(ohlc.getHigh(), ltp));
-                    ohlc.setLow(Math.min(ohlc.getLow(), ltp));
-                    ohlc.setLtp(ltp);
+                    synchronized (ohlc) {
+                        ohlc.setHigh(Math.max(ohlc.getHigh(), ltp));
+                        ohlc.setLow(Math.min(ohlc.getLow(), ltp));
+                        ohlc.setLtp(ltp);
+                    }
                 }
             }
             if(!toUpdateTokens.isEmpty()) {
@@ -108,6 +112,17 @@ public class TickerManager {
         ticker.setMaximumRetryInterval(30);
         ticker.connect();
         startKiteOrderUpdateProcessor(); // Start order update processing after WebSocket connection
+    }
+
+    public void updateTokenQuoteInfo(long token, Quote q) {
+        MyOHLC ohlc = latestTicks.get(token);
+        synchronized (ohlc) {
+            ohlc.setOpen(q.ohlc.open);
+            ohlc.setHigh(Math.max(ohlc.getHigh(), q.ohlc.high));
+            ohlc.setLow(Math.min(ohlc.getLow(), q.ohlc.low));
+            ohlc.setClose(q.ohlc.close);
+            if(ohlc.getLtp() < 0) ohlc.setLtp(q.lastPrice);
+        }
     }
 
     public void startKiteOrderUpdateProcessor() {

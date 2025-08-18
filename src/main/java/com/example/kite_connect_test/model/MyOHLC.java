@@ -5,7 +5,6 @@ import lombok.Data;
 import lombok.NoArgsConstructor;
 
 @AllArgsConstructor
-@NoArgsConstructor
 @Data
 public class MyOHLC {
     double open;
@@ -13,4 +12,11 @@ public class MyOHLC {
     double low;
     double close;
     double ltp;
+    public MyOHLC() {
+        open = 0;
+        high = 0;
+        low = Integer.MAX_VALUE;
+        close = 0;
+        ltp = -1;
+    }
 }

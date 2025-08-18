@@ -5,7 +5,6 @@ import com.example.kite_connect_test.dto.ClientLegDto;
 import com.example.kite_connect_test.dto.ServerLegDto;
 import com.example.kite_connect_test.dto.ServerTradeDto;
 import com.example.kite_connect_test.model.LegItem;
-import com.example.kite_connect_test.model.NumericalLog;
 import com.example.kite_connect_test.model.TradeItem;
 import com.example.kite_connect_test.model.TradingSignal;
 import com.example.kite_connect_test.ticker.TickListener;
@@ -54,11 +53,14 @@ public class NiftyStrategyService implements TickListener {
     private final Set<Instrument> allStocksInstruments = new HashSet<>();
     private final Set<String> fnoStocks = new HashSet<>();
     private final Set<Instrument> fnoStocksInsts = new HashSet<>();
-    private final Map<Instrument, NumericalLog> numericalStratInsts = new HashMap<>();
     private final Map<String, List<Instrument>> nameToOptions = new HashMap<>();
     private final Set<String> circuitStockOptionInsts = new HashSet<>();
     private final Map<String, Instrument> stockToCircuitOption = new HashMap<>();
     private final List<String> indexLogStrikes = new ArrayList<>();
+    private final Set<String> fnoStockTwoPDone = new HashSet<>();
+    private final Set<String> fnoStockThreePDone = new HashSet<>();
+    private final Set<String> fnoStockTaken = new HashSet<>();
+    private final Set<Instrument> pendingNumericalOptionInsts = new HashSet<>();
     private final AtomicBoolean isLtpUpdating = new AtomicBoolean(false);
     private final AtomicBoolean suppressSlCheck = new AtomicBoolean(false);
     private boolean numericalDataInitialized = false;
@@ -741,13 +743,15 @@ public class NiftyStrategyService implements TickListener {
                 }
                 newTrades = emaSupertrendStrategy.getEmaCrossTrades(emaCross, niftyKey, nameToOptions.get(StrategyUtil.removeExchange(niftyKey)), kiteConnect);
             }
-            int failedCount = 0;
+            int failedCount = 0, newTotal = newTrades.size();
             for(int i=0;i<newTrades.size();i++) {
                 if(!executeTrade(newTrades.get(i))) {
                     failedCount++;
                 }
             }
-            if(failedCount == newTrades.size()) {
+            // TODO Remove
+            logger.error("Failed: {}, newTotal: {}, size: {}", failedCount, newTotal, newTrades.size());
+            if(failedCount == newTotal) {
                 logger.warn("All ema trades did not get executed, resetting the values to take future trades properly.");
                 emaSupertrendStrategy.resetValues();
             }
@@ -759,66 +763,48 @@ public class NiftyStrategyService implements TickListener {
 
     @Override
     public void initNumericalStrategyData() {
-        try {
-            logger.info("Initializing numerical strategy data points.");
-            updateFnoStocksList();
-            // TODO - will work properly only for < 500 instruments
-            int total = fnoStocksInsts.size();
-            String[] keys = new String[total];
-            int ind = 0;
-            Map<String, Instrument> keyToInst = new HashMap<>();
-            for (Instrument inst : fnoStocksInsts) {
-                String key = StrategyUtil.getInstrumentKey(inst);
-                keys[ind++] = key;
-                keyToInst.put(key, inst);
-            }
-            // to reduce network calls, subscribe all at once
-            Set<Long> tokensToSubscribe = new HashSet<>();
-            Map<String, Quote> quotes = StrategyUtil.getQuote(keys, kiteConnect);
-            for (String s : keys) {
-                Instrument inst = keyToInst.get(s);
-                double close = quotes.get(s).ohlc.close;
-                double p2h = close * 1.02;
-                Instrument p2hInst = StrategyUtil.findSpecificInstrument(nameToOptions.get(StrategyUtil.removeExchange(inst.tradingsymbol)), p2h, "CE");
-                if(p2hInst == null) {
-                    logger.warn("No strikes found for the stock {} for numerical strategy, returning.", inst.tradingsymbol);
-                    return;
-                }
-                double p2l = close * 0.98;
-                Instrument p2lInst = StrategyUtil.findSpecificInstrument(nameToOptions.get(StrategyUtil.removeExchange(inst.tradingsymbol)), p2l, "PE");
-                double p3h = close * 1.03;
-                Instrument p3hInst = StrategyUtil.findSpecificInstrument(nameToOptions.get(StrategyUtil.removeExchange(inst.tradingsymbol)), p3h, "CE");
-                double p3l = close * 0.97;
-                Instrument p3lInst = StrategyUtil.findSpecificInstrument(nameToOptions.get(StrategyUtil.removeExchange(inst.tradingsymbol)), p3l, "PE");
-                double high = quotes.get(s).ohlc.high;
-                double low = quotes.get(s).ohlc.low;
-                if(high > p3h || low < p3l) {
-                    // if stock already moved more than 3%, track only for circuit limits
-                    logger.info("Stock {} already moved more than 3%, not tracking numerical. Just track for circuit limits", inst.tradingsymbol);
-                    numericalStratInsts.put(inst, new NumericalLog(true, null, null, null, null));
-                    // stockTaken = true, because it already moved more than 3%, I don't want to trade stock in intraday
-                } else if(high > p2h || low < p2l) {
-                    // 3% tracking
-                    logger.info("Stock {} already moved more than 2%, tracking only for 3%", inst.tradingsymbol);
-                    tokensToSubscribe.add(p3hInst.instrument_token);
-                    tokensToSubscribe.add(p3lInst.instrument_token);
-                    numericalStratInsts.put(inst, new NumericalLog(false, null, null, p3lInst, p3hInst));
-                } else {
-                    logger.info("Stock {} moved less than 2%, tracking for 2% and 3%", inst.tradingsymbol);
-                    tokensToSubscribe.add(p2hInst.instrument_token);
-                    tokensToSubscribe.add(p2lInst.instrument_token);
-                    tokensToSubscribe.add(p3hInst.instrument_token);
-                    tokensToSubscribe.add(p3lInst.instrument_token);
-                    numericalStratInsts.put(inst, new NumericalLog(false, p2lInst, p2hInst, p3lInst, p3hInst));
-                }
-                tokensToSubscribe.add(inst.instrument_token);
-            }
-            ArrayList<Long> tokensList = new ArrayList<>(tokensToSubscribe);
-            tickerManager.subscribeTokenQuote(tokensList);
-            numericalDataInitialized = true;
-        } catch(Exception e) {
-            logger.error("Error initializing numerical strategy data {}" , e.getStackTrace());
+        logger.info("Initializing numerical strategy data points.");
+        updateFnoStocksList();
+        // TODO - will work properly only for < 500 instruments
+        int total = fnoStocksInsts.size();
+        String[] keys = new String[total];
+        int ind = 0;
+        Map<String, Instrument> keyToInst = new HashMap<>();
+        for (Instrument inst : fnoStocksInsts) {
+            String key = StrategyUtil.getInstrumentKey(inst);
+            keys[ind++] = key;
+            keyToInst.put(key, inst);
         }
+        // to reduce network calls, subscribe all at once
+        ArrayList<Long> tokensToSubscribe = new ArrayList<>();
+        Map<String, Quote> quotes = StrategyUtil.getQuote(keys, kiteConnect);
+        for (String s : keys) {
+            Instrument inst = keyToInst.get(s);
+            double close = quotes.get(s).ohlc.close;
+            double p2h = close * 1.02;
+            double p2l = close * 0.98;
+            double p3h = close * 1.03;
+            double p3l = close * 0.97;
+            double high = quotes.get(s).ohlc.high;
+            double low = quotes.get(s).ohlc.low;
+            if (high > p3h || low < p3l) {
+                // if stock already moved more than 3%, track only for circuit limits
+                logger.info("Stock {} already moved more than 3%, not tracking numerical. Just track for circuit limits", inst.tradingsymbol);
+                fnoStockTwoPDone.add(s);
+                fnoStockThreePDone.add(s);
+                fnoStockTaken.add(s);
+            } else if (high > p2h || low < p2l) {
+                // 3% tracking
+                logger.info("Stock {} already moved more than 2%, tracking only for 3%", inst.tradingsymbol);
+                fnoStockTwoPDone.add(s);
+                fnoStockTaken.add(s);
+            } else {
+                logger.info("Stock {} moved less than 2%, tracking for 2% and 3%", inst.tradingsymbol);
+            }
+            tokensToSubscribe.add(inst.instrument_token);
+        }
+        tickerManager.subscribeTokenQuote(tokensToSubscribe);
+        numericalDataInitialized = true;
     }
 
     @Scheduled(cron = "1 15-59 9 * * *", zone = "Asia/Kolkata")
@@ -827,79 +813,103 @@ public class NiftyStrategyService implements TickListener {
         if (!numericalDataInitialized) {
             return;
         }
-        for(Instrument inst : numericalStratInsts.keySet()) {
-            String key = StrategyUtil.getInstrumentKey(inst);
-            NumericalLog log = numericalStratInsts.get(inst);
-            long token = inst.instrument_token;
-            double close = tickerManager.getClosePrice(token);
-            double high = tickerManager.getHighPrice(token);
-            double low = tickerManager.getLowPrice(token);
-            Instrument tradeInst = null;
-            if(log.getP2h() != null) {
-                if (high > close * 1.02) {
-                    // p2h trade
-                    tradeInst = log.getP2h();
-                    double tempOptionHigh = tickerManager.getHighPrice(tradeInst.instrument_token);
-                    if(tempOptionHigh < 0.01) {
-                        logger.warn("Stock {} is trading around 2-3% levels, but the option {} high is: {}, probably tick has not arrived yet, skipping it in this run.", inst.tradingsymbol, tradeInst.tradingsymbol, tempOptionHigh);
-                        continue;
+        try {
+            List<Instrument> takeInsts = new ArrayList<>();
+            ArrayList<Long> takeInstsToken = new ArrayList<>();
+            for (Instrument inst : fnoStocksInsts) {
+                String key = StrategyUtil.getInstrumentKey(inst);
+                long token = inst.instrument_token;
+                double close = tickerManager.getClosePrice(token);
+                double high = tickerManager.getHighPrice(token);
+                double low = tickerManager.getLowPrice(token);
+                Instrument tradeInst = null;
+                if (!fnoStockThreePDone.contains(key)) {
+                    if (high > close * 1.03) {
+                        tradeInst = StrategyUtil.findSpecificInstrument(nameToOptions.get(StrategyUtil.removeExchange(inst.tradingsymbol)), close * 1.03, "CE");
+                    } else if (low < close * 0.97) {
+                        tradeInst = StrategyUtil.findSpecificInstrument(nameToOptions.get(StrategyUtil.removeExchange(inst.tradingsymbol)), close * 0.97, "PE");
                     }
-                    if(tempOptionHigh == tickerManager.getLtp(tradeInst.instrument_token)) {
-                        logger.warn("Stock {} is trading around 2-3% levels, and the option {} high is: {} same as ltp, skipping it in this run.", inst.tradingsymbol, tradeInst.tradingsymbol, tempOptionHigh);
-                        continue;
+                    if (tradeInst != null) {
+                        fnoStockTwoPDone.add(key);
+                        fnoStockThreePDone.add(key);
                     }
-                    log.setP2h(null);
-                    log.setP2l(null);
-                } else if (low < close * 0.98) {
-                    // p2l trade
-                    tradeInst = log.getP2l();
-                    double tempOptionHigh = tickerManager.getHighPrice(tradeInst.instrument_token);
-                    if(tempOptionHigh < 0.01) {
-                        logger.warn("Stock {} is trading around 2-3% levels, but the option {} high is: {}, probably tick has not arrived yet, skipping it in this run.", inst.tradingsymbol, tradeInst.tradingsymbol, tempOptionHigh);
-                        continue;
+                }
+                if (!fnoStockTwoPDone.contains(key)) {
+                    if (high > close * 1.02) {
+                        tradeInst = StrategyUtil.findSpecificInstrument(nameToOptions.get(StrategyUtil.removeExchange(inst.tradingsymbol)), close * 1.02, "CE");
+                    } else if (low < close * 0.98) {
+                        tradeInst = StrategyUtil.findSpecificInstrument(nameToOptions.get(StrategyUtil.removeExchange(inst.tradingsymbol)), close * 0.98, "PE");
                     }
-                    if(tempOptionHigh == tickerManager.getLtp(tradeInst.instrument_token)) {
-                        logger.warn("Stock {} is trading around 2-3% levels, and the option {} high is: {} same as ltp, skipping it in this run.", inst.tradingsymbol, tradeInst.tradingsymbol, tempOptionHigh);
-                        continue;
+                    if (tradeInst != null) {
+                        fnoStockTwoPDone.add(key);
                     }
-                    log.setP2l(null);
-                    log.setP2h(null);
+                }
+                if (tradeInst != null) {
+                    takeInsts.add(tradeInst);
+                    takeInstsToken.add(tradeInst.instrument_token);
+                    if (fnoStockTaken.contains(key)) continue;
+                    fnoStockTaken.add(key);
+                    String buysell;
+                    if (high > close * 1.02) buysell = "BUY";
+                    else if (low < close * 0.98) buysell = "SELL";
+                    else continue;
+                    int qty = (int) (50000 / high);
+                    double capital = ((buysell.equals("BUY") ? high : low) * qty);
+                    double slAmt = capital * 0.0075; // 0.75% SL
+                    double tpAmt = capital * 0.012; // 1.2% TP and trail
+                    TradeItem trade = new TradeItem();
+                    trade.setTradeId("stock_" + inst.tradingsymbol + "_" + StrategyUtil.generateShortUuid());
+                    trade.setIntraday(true);
+                    trade.setReal(false);
+                    trade.setStopLossRupees(-slAmt);
+                    trade.setTrailProfitRupees(tpAmt);
+                    trade.setTrailSlRupees(slAmt);
+                    List<LegItem> legs = new ArrayList<>();
+                    LegItem leg = new LegItem();
+                    leg.setInsToken(inst.instrument_token);
+                    leg.setSymbol(inst.tradingsymbol);
+                    leg.setExchange("NSE");
+                    leg.setQty(qty);
+                    leg.setBuysell(buysell);
+                    if (buysell.equals("BUY")) leg.setLimitPrice(high);
+                    else leg.setLimitPrice(low);
+                    logger.info("Stock {} is trading around 2% levels, placing a {} limit order at price {}.", inst.tradingsymbol, buysell, leg.getLimitPrice());
+                    legs.add(leg);
+                    trade.setLegs(legs);
+                    pendingOrders.add(trade);
                 }
             }
-            if(log.getP3h() != null) {
-                if (high > close * 1.03) {
-                    // p3h trade
-                    tradeInst = log.getP3h();
-                    double tempOptionHigh = tickerManager.getHighPrice(tradeInst.instrument_token);
-                    if(tempOptionHigh < 0.01) {
-                        logger.warn("Stock {} is trading around 2-3% levels, but the option {} high is: {}, probably tick has not arrived yet, skipping it in this run.", inst.tradingsymbol, tradeInst.tradingsymbol, tempOptionHigh);
-                        continue;
-                    }
-                    if(tempOptionHigh == tickerManager.getLtp(tradeInst.instrument_token)) {
-                        logger.warn("Stock {} is trading around 2-3% levels, and the option {} high is: {} same as ltp, skipping it in this run.", inst.tradingsymbol, tradeInst.tradingsymbol, tempOptionHigh);
-                        continue;
-                    }
-                    log.setP3l(null);
-                    log.setP3h(null);
-                } else if(low < close * 0.97) {
-                    // p3l trade
-                    tradeInst = log.getP3l();
-                    double tempOptionHigh = tickerManager.getHighPrice(tradeInst.instrument_token);
-                    if(tempOptionHigh < 0.01) {
-                        logger.warn("Stock {} is trading around 2-3% levels, but the option {} high is: {}, probably tick has not arrived yet, skipping it in this run.", inst.tradingsymbol, tradeInst.tradingsymbol, tempOptionHigh);
-                        continue;
-                    }
-                    if(tempOptionHigh == tickerManager.getLtp(tradeInst.instrument_token)) {
-                        logger.warn("Stock {} is trading around 2-3% levels, and the option {} high is: {} same as ltp, skipping it in this run.", inst.tradingsymbol, tradeInst.tradingsymbol, tempOptionHigh);
-                        continue;
-                    }
-                    log.setP3l(null);
-                    log.setP3h(null);
-                }
+            tickerManager.subscribeToken(takeInstsToken);
+            int total = takeInsts.size();
+            String[] keys = new String[total];
+            int ind = 0;
+            Map<String, Instrument> keyToInst = new HashMap<>();
+            for (Instrument inst : takeInsts) {
+                String key = StrategyUtil.getInstrumentKey(inst);
+                keys[ind++] = key;
+                keyToInst.put(key, inst);
             }
-            if(tradeInst != null) {
+            Map<String, Quote> quotes = StrategyUtil.getQuote(keys, kiteConnect);
+            Thread.sleep(50);
+            for (String s : keys) {
+                Instrument optionInst = keyToInst.get(s);
+                tickerManager.updateTokenQuoteInfo(optionInst.instrument_token, quotes.get(s));
+                pendingNumericalOptionInsts.add(optionInst);
+            }
+            Set<Instrument> pendingNumericalCopy = new HashSet<>(pendingNumericalOptionInsts);
+            for (Instrument tradeInst : pendingNumericalCopy) {
+                double tempOptionHigh = tickerManager.getHighPrice(tradeInst.instrument_token);
+                if (tempOptionHigh < 0.01) {
+                    logger.warn("Stock {} is trading around 2-3% levels, but the option {} high is: {}, probably tick has not arrived yet, skipping it in this run.", tradeInst.name, tradeInst.tradingsymbol, tempOptionHigh);
+                    continue;
+                }
+                if (tempOptionHigh == tickerManager.getLtp(tradeInst.instrument_token)) {
+                    logger.warn("Stock {} is trading around 2-3% levels, and the option {} high is: {} same as ltp, skipping it in this run.", tradeInst.name, tradeInst.tradingsymbol, tempOptionHigh);
+                    continue;
+                }
+                pendingNumericalOptionInsts.remove(tradeInst);
                 double optionHigh = tickerManager.getHighPrice(tradeInst.instrument_token);
-                logger.info("Stock {} is trading around 2-3% levels, placing a limit order of option {} at {}", inst.tradingsymbol, tradeInst.tradingsymbol, optionHigh);
+                logger.info("Stock {} is trading around 2-3% levels, placing a limit order of option {} at {}", tradeInst.name, tradeInst.tradingsymbol, optionHigh);
                 int lot = tradeInst.lot_size;
                 double capital = optionHigh * lot;
                 double tenPSl = capital * 0.1;
@@ -923,141 +933,8 @@ public class NiftyStrategyService implements TickListener {
                 trade.setLegs(legs);
                 pendingOrders.add(trade);
             }
-            if(stockToCircuitOption.containsKey(key)) {
-                tradeInst = stockToCircuitOption.get(key);
-                double optionHigh = tickerManager.getHighPrice(tradeInst.instrument_token);
-                if(optionHigh < 0.01) {
-                    stockToCircuitOption.remove(key);
-                    logger.warn("Stock {} is in circuit, but the option {} high is: {}, probably tick has not arrived yet, won't be placing orders for it.", inst.tradingsymbol, tradeInst.tradingsymbol, optionHigh);
-                    continue;
-                }
-                if(optionHigh == tickerManager.getLtp(tradeInst.instrument_token)) {
-                    logger.warn("Stock {} is in circuit, and the option {} high is: {} same as ltp, skipping it in this run.", inst.tradingsymbol, tradeInst.tradingsymbol, optionHigh);
-                    continue;
-                }
-                logger.info("Stock {} is in circuit, placing a limit order of option {} at {}", inst.tradingsymbol, tradeInst.tradingsymbol, optionHigh);
-                int lot = tradeInst.lot_size;
-                double capital = optionHigh * lot;
-                double slAmt = capital * 0.08; // giving some room
-                double tpAmt = capital * 0.1;
-                double trailSlAmt = tpAmt / 2;
-                TradeItem trade = new TradeItem();
-                trade.setTradeId("circuit_" + inst.tradingsymbol + "_" + StrategyUtil.generateShortUuid());
-                trade.setIntraday(true);
-                trade.setReal(false);
-                trade.setStopLossRupees(-slAmt);
-                trade.setTrailProfitRupees(tpAmt);
-                trade.setTrailSlRupees(trailSlAmt);
-                List<LegItem> legs = new ArrayList<>();
-                LegItem leg = new LegItem();
-                leg.setInsToken(tradeInst.instrument_token);
-                leg.setSymbol(tradeInst.tradingsymbol);
-                leg.setExchange("NFO");
-                leg.setQty(lot);
-                leg.setBuysell("BUY");
-                leg.setLimitPrice(optionHigh);
-                legs.add(leg);
-                trade.setLegs(legs);
-                pendingOrders.add(trade);
-                stockToCircuitOption.remove(key);
-            }
-            if(!log.getStockTaken()) {
-                String buysell;
-                if (high > close * 1.02) buysell = "BUY";
-                else if(low < close * 0.98) buysell = "SELL";
-                else continue;
-                log.setStockTaken(true);
-                int qty = (int) (50000 / high);
-                double capital = ((buysell.equals("BUY") ? high : low) * qty);
-                double slAmt = capital * 0.008; // 0.8% SL
-                double tpAmt = capital * 0.012; // 1.2% TP and trail
-                TradeItem trade = new TradeItem();
-                trade.setTradeId("stock_" + inst.tradingsymbol + "_" + StrategyUtil.generateShortUuid());
-                trade.setIntraday(true);
-                trade.setReal(false);
-                trade.setStopLossRupees(-slAmt);
-                trade.setTrailProfitRupees(tpAmt);
-                trade.setTrailSlRupees(slAmt);
-                List<LegItem> legs = new ArrayList<>();
-                LegItem leg = new LegItem();
-                leg.setInsToken(inst.instrument_token);
-                leg.setSymbol(inst.tradingsymbol);
-                leg.setExchange("NSE");
-                leg.setQty(qty);
-                leg.setBuysell(buysell);
-                if(buysell.equals("BUY")) leg.setLimitPrice(high);
-                else leg.setLimitPrice(low);
-                logger.info("Stock {} is trading around 2% levels, placing a {} limit order at price {}.", inst.tradingsymbol, buysell, leg.getLimitPrice());
-                legs.add(leg);
-                trade.setLegs(legs);
-                pendingOrders.add(trade);
-            }
-        }
-    }
+        } catch(Exception e) {
 
-    private void logData(String key) throws Exception, KiteException {
-        HistoricalData prev = StrategyUtil.getPreviousCandle(kiteConnect, symbolToToken.get(key), 1, 0, "minute");
-        if (prev.dataArrayList.isEmpty()) {
-            logger.error("Candle data came out to be empty for the key {}, returning without logging", key);
-            throw new Exception();
-        }
-        HistoricalData data = prev.dataArrayList.get(0);
-        Path path = Paths.get("data.csv");
-        boolean exists = Files.exists(path);
-        try(BufferedWriter writer = Files.newBufferedWriter(path, StandardOpenOption.CREATE, StandardOpenOption.APPEND)) {
-            if (!exists) {
-                writer.write("symbol,timestamp,open,high,low,close,volume,oi\n");
-            }
-            String line = String.format(
-                    "%s,%s,%.2f,%.2f,%.2f,%.2f,%d,%d",
-                    key, data.timeStamp, data.open, data.high, data.low, data.close, data.volume, data.oi
-            );
-            writer.write(line + "\n");
-        } catch (Exception e) {
-            logger.error("Failed to log for the symbol: {}", e.getStackTrace());
-        }
-    }
-
-    // to prevent rate limit
-    void logDataWithADelay(List<String> keys) {
-        ScheduledExecutorService scheduler = Executors.newSingleThreadScheduledExecutor();
-        final int[] index = {0};
-        scheduler.scheduleAtFixedRate(() -> {
-            String key = keys.get(index[0]);
-            try {
-                logData(key); // get previous 1 min candle
-                index[0]++;
-                if (index[0] >= keys.size()) {
-                    scheduler.shutdown(); // stop after last key
-                }
-            } catch (KiteException | Exception e) {
-                logger.error("Logging failed for the key {}, stopping scheduler", key);
-                scheduler.shutdown();
-            }
-        }, 0, 150, TimeUnit.MILLISECONDS);
-    }
-
-//    @Scheduled(cron = "4 * 0-8 * * *", zone = "Asia/Kolkata")
-//    @Scheduled(cron = "4 16-59 9 * * *", zone = "Asia/Kolkata")
-//    @Scheduled(cron = "4 * 10-23 * * *", zone = "Asia/Kolkata")
-    public void logIndexAndOptionCandles() {
-        try {
-            String[] keys = new String[]{"NSE:NIFTY 50", "BSE:SENSEX"};
-            if (indexLogStrikes.isEmpty()) {
-                for (String key : keys) {
-                    indexLogStrikes.add(key);
-                    List<Instrument> insts = StrategyUtil.findStrikesInstruments(nameToOptions.get(StrategyUtil.removeExchange(key)), StrategyUtil.getSpotPrice(key, kiteConnect), 6);
-                    for(Instrument inst : insts) {
-                        indexLogStrikes.add(StrategyUtil.getInstrumentKey(inst));
-                    }
-                    logger.info("Initialized strikes for the key {}", key);
-                }
-                return;
-            }
-            logDataWithADelay(indexLogStrikes);
-        } catch (RuntimeException e) {
-            logger.error("Error logging candle data {}, most probably the app is not initialized properly", e.getStackTrace());
-            indexLogStrikes.clear();
         }
     }
 
