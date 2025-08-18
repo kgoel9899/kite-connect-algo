@@ -1,6 +1,7 @@
 package com.example.kite_connect_test.ticker;
 
 import com.example.kite_connect_test.model.MyOHLC;
+import com.example.kite_connect_test.service.CandleService;
 import com.zerodhatech.kiteconnect.KiteConnect;
 import com.zerodhatech.kiteconnect.kitehttp.exceptions.KiteException;
 import com.zerodhatech.models.OHLC;
@@ -10,6 +11,7 @@ import com.zerodhatech.models.Tick;
 import com.zerodhatech.ticker.KiteTicker;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 import java.util.*;
@@ -31,6 +33,9 @@ public class TickerManager {
     AtomicBoolean isTickProcessing = new AtomicBoolean(false);
     private boolean initialized = false;
 
+    @Autowired
+    private CandleService candleService;
+
     public void init(KiteConnect kiteConnect) throws Exception, KiteException {
         ticker = new KiteTicker(kiteConnect.getAccessToken(), kiteConnect.getApiKey());
 
@@ -50,21 +55,22 @@ public class TickerManager {
             for (Tick tick : ticks) {
                 long token = tick.getInstrumentToken();
                 MyOHLC ohlc = latestTicks.get(token);
+                double ltp = tick.getLastTradedPrice();
                 if(quoteTokens.contains(token)) {
                     ohlc.setOpen(tick.getOpenPrice());
                     ohlc.setHigh(tick.getHighPrice());
                     ohlc.setLow(tick.getLowPrice());
                     ohlc.setClose(tick.getClosePrice());
-                    ohlc.setLtp(tick.getLastTradedPrice());
+                    ohlc.setLtp(ltp);
                     toUpdateTokens.add(token);
                 } else {
-                    double ltp = tick.getLastTradedPrice();
                     synchronized (ohlc) {
-                        ohlc.setHigh(Math.max(ohlc.getHigh(), ltp));
-                        ohlc.setLow(Math.min(ohlc.getLow(), ltp));
+                        ohlc.updateHigh(ltp);
+                        ohlc.updateLow(ltp);
                         ohlc.setLtp(ltp);
                     }
                 }
+                candleService.onTick(token, ltp);
             }
             if(!toUpdateTokens.isEmpty()) {
                 logger.info("Modified {} number of tokens ticks from modeQuote to modeLTP", toUpdateTokens.size());
@@ -118,8 +124,8 @@ public class TickerManager {
         MyOHLC ohlc = latestTicks.get(token);
         synchronized (ohlc) {
             ohlc.setOpen(q.ohlc.open);
-            ohlc.setHigh(Math.max(ohlc.getHigh(), q.ohlc.high));
-            ohlc.setLow(Math.min(ohlc.getLow(), q.ohlc.low));
+            ohlc.updateHigh(q.ohlc.high);
+            ohlc.updateLow(q.ohlc.low);
             ohlc.setClose(q.ohlc.close);
             if(ohlc.getLtp() < 0) ohlc.setLtp(q.lastPrice);
         }
@@ -192,28 +198,28 @@ public class TickerManager {
         listeners.add(listener);
     }
 
-    public Double getLtp(long token) {
-        if(!latestTicks.containsKey(token)) return null;
+    public double getLtp(long token) {
+        if(!latestTicks.containsKey(token)) return 0;
         return latestTicks.get(token).getLtp();
     }
 
-    public Double getHighPrice(long token) {
-        if(!latestTicks.containsKey(token)) return null;
+    public double getHighPrice(long token) {
+        if(!latestTicks.containsKey(token)) return 0;
         return latestTicks.get(token).getHigh();
     }
 
-    public Double getLowPrice(long token) {
-        if(!latestTicks.containsKey(token)) return null;
+    public double getLowPrice(long token) {
+        if(!latestTicks.containsKey(token)) return 0;
         return latestTicks.get(token).getLow();
     }
 
-    public Double getOpenPrice(long token) {
-        if(!latestTicks.containsKey(token)) return null;
+    public double getOpenPrice(long token) {
+        if(!latestTicks.containsKey(token)) return 0;
         return latestTicks.get(token).getOpen();
     }
 
-    public Double getClosePrice(long token) {
-        if(!latestTicks.containsKey(token)) return null;
+    public double getClosePrice(long token) {
+        if(!latestTicks.containsKey(token)) return 0;
         return latestTicks.get(token).getClose();
     }
 }

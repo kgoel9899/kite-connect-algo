@@ -2,7 +2,6 @@ package com.example.kite_connect_test.model;
 
 import lombok.AllArgsConstructor;
 import lombok.Data;
-import lombok.NoArgsConstructor;
 
 @AllArgsConstructor
 @Data
@@ -18,5 +17,11 @@ public class MyOHLC {
         low = Integer.MAX_VALUE;
         close = 0;
         ltp = -1;
+    }
+    public void updateHigh(double p) {
+        high = Math.max(high, p);
+    }
+    public void updateLow(double p) {
+        low = Math.min(low, p);
     }
 }

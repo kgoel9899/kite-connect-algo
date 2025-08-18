@@ -121,22 +121,6 @@ public class StrategyUtil {
         if(symbol.equals("NIFTY 50")) return "NIFTY"; // no better idea yet!
         return symbol;
     }
-    public static List<Instrument> findStrikesInstruments(List<Instrument> instruments, double price, int howMany) {
-        int ind = 0;
-        for(Instrument inst : instruments) {
-            double curr = Double.parseDouble(inst.strike);
-            if(curr <= price) {
-                ind++;
-            } else {
-                break;
-            }
-        }
-        List<Instrument> ans = new ArrayList<>();
-        for(int i=ind-howMany*2;i<ind+howMany*2;i++) {
-            ans.add(instruments.get(i));
-        }
-        return ans;
-    }
     public static Instrument findSpecificInstrument(List<Instrument> instruments, double price, String optionType) {
         Instrument ans = null;
         for(Instrument inst : instruments) {
