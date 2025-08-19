@@ -1,8 +1,12 @@
 package com.example.kite_connect_test.service;
 
 import com.example.kite_connect_test.model.CandleOHLC;
+import com.example.kite_connect_test.ticker.TickerManager;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
+import org.springframework.util.Assert;
 
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
@@ -10,8 +14,9 @@ import java.util.concurrent.ConcurrentHashMap;
 @Service
 public class CandleService {
 
-    private final Map<Long, CandleOHLC> activeCandles = new ConcurrentHashMap<>();
+    private final Map<Long, Deque<CandleOHLC>> activeCandles = new ConcurrentHashMap<>();
     private final Map<Long, Deque<CandleOHLC>> last15sCandles = new ConcurrentHashMap<>();
+    private static final Logger logger = LoggerFactory.getLogger(CandleService.class);
 
     private static final long TF_MS = 15_000; // 15 seconds
 
@@ -19,10 +24,19 @@ public class CandleService {
     public void onTick(long token, double price) {
         long now = System.currentTimeMillis();
         long alignedStart = (now / TF_MS) * TF_MS;
-
-        CandleOHLC candle = activeCandles.computeIfAbsent(token,
-                t -> new CandleOHLC(alignedStart, price));
-        candle.update(price);
+        Deque<CandleOHLC> deque = activeCandles.computeIfAbsent(token, t -> new ArrayDeque<>());
+        synchronized (deque) {
+            // Ensure at least current candle exists
+            CandleOHLC current = deque.peekLast();
+            if (current == null || current.getStartTime() != alignedStart) {
+                current = new CandleOHLC(alignedStart, price);
+                deque.addLast(current);
+                if(deque.size() > 2) {
+                    logger.error("Candle deque size for token {} more than 2 which is impossible.. DEBUGGGGGGG", token);
+                }
+            }
+            current.update(price);
+        }
     }
 
     @Scheduled(cron = "0/15 15-59 9 * * MON-FRI", zone = "Asia/Kolkata")
@@ -30,12 +44,21 @@ public class CandleService {
     public void flushCandles() {
         long now = System.currentTimeMillis();
         long alignedStart = (now / TF_MS) * TF_MS;
-        for (Map.Entry<Long, CandleOHLC> entry : activeCandles.entrySet()) {
+        for (Map.Entry<Long, Deque<CandleOHLC>> entry : activeCandles.entrySet()) {
             long token = entry.getKey();
-            CandleOHLC candle = entry.getValue();
-            storeCompletedCandle(token, candle);
-            CandleOHLC newCandle = new CandleOHLC(alignedStart, candle.getClose());
-            activeCandles.put(token, newCandle);
+            Deque<CandleOHLC> deque = entry.getValue();
+            synchronized (deque) {
+                CandleOHLC toFlush = deque.peekFirst();
+                if (toFlush != null) {
+                    // Only flush the older candle
+                    storeCompletedCandle(token, toFlush);
+                    deque.removeFirst();
+                    if (deque.isEmpty()) {
+                        CandleOHLC newCandle = new CandleOHLC(alignedStart, toFlush.getClose());
+                        deque.addLast(newCandle);
+                    }
+                }
+            }
         }
     }
 
