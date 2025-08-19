@@ -1,12 +1,10 @@
 package com.example.kite_connect_test.service;
 
 import com.example.kite_connect_test.model.CandleOHLC;
-import com.example.kite_connect_test.ticker.TickerManager;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
-import org.springframework.util.Assert;
 
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
