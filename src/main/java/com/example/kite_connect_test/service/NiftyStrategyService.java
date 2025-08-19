@@ -909,14 +909,14 @@ public class NiftyStrategyService implements TickListener {
                     }
                     break;
                 } catch (Exception e) {
-                    logger.warn("Probably all quotes could not be fetched, retry number {}", i + 1);
+                    logger.error("Probably all quotes during numerical strategy execution could not be fetched, retry number {}", i + 1);
                     try {
                         Thread.sleep(1000);
                     } catch (Exception e1) {
                         // ignore
                     }
                     if(i == 4) {
-                        logger.error("All numerical quotes could not be fetched, DEBUGGGGGGGGGGG WHYYYY");
+                        logger.error("All quotes during numerical strategy execution could not be fetched, DEBUGGGGGGGGGGG WHYYYY");
                     }
                 }
             }
@@ -1011,24 +1011,60 @@ public class NiftyStrategyService implements TickListener {
 
     @Scheduled(cron = "10 18-59/3 9 * * *", zone = "Asia/Kolkata")
     @Scheduled(cron = "10 0/3 10-15 * * *", zone = "Asia/Kolkata")
-    public void runEvery3MinAndFetchLast3Candles() {
-        ArrayList<Long> tokensToSubscribe = new ArrayList<>();
+    public void runEvery3MinForCircuitStrategyExecution() {
+        List<Instrument> takeInsts = new ArrayList<>();
         for (Instrument inst : fnoStocksInsts) {
             String key = StrategyUtil.getInstrumentKey(inst);
-            if(stockToCircuitOption.containsKey(key)) {
+            if (stockToCircuitOption.containsKey(key)) {
                 continue;
             }
             CandleOHLC candle = candleService.getLastNSeconds(inst.instrument_token, 180);
-            if(candle != null && candle.getLow() == candle.getHigh() && candle.getLow() == candle.getOpen()) {
-                double stockOpen = tickerManager.getOpenPrice(inst.instrument_token);
-                String optionType = candle.getLow() >= stockOpen ? "CE" : "PE";
-                Instrument circuitInst = StrategyUtil.findSpecificInstrument(nameToOptions.get(StrategyUtil.removeExchange(key)), candle.getLow(), optionType);
-                tokensToSubscribe.add(circuitInst.instrument_token);
-                stockToCircuitOption.put(key, circuitInst);
-                logger.info("Stock {} is in circuit for the last 3 minutes, started tracking its option {}.", key, circuitInst.tradingsymbol);
+            if (candle != null && candle.getLow() == candle.getHigh() && candle.getLow() == candle.getOpen()) {
+                takeInsts.add(inst);
             }
         }
-        tickerManager.subscribeTokenQuote(tokensToSubscribe);
+        int total = takeInsts.size();
+        if(total > 0) {
+            String[] keys = new String[total];
+            int ind = 0;
+            Map<String, Instrument> keyToInst = new HashMap<>();
+            for (Instrument inst : takeInsts) {
+                String key = StrategyUtil.getInstrumentKey(inst);
+                keys[ind++] = key;
+                keyToInst.put(key, inst);
+            }
+            Map<String, Quote> quotes = new HashMap<>();
+            for(int i=0;i<5;i++) {
+                try {
+                    quotes = StrategyUtil.getQuote(keys, kiteConnect);
+                    Thread.sleep(50);
+                    break;
+                } catch (Exception e) {
+                    logger.error("Probably all quotes could not be fetched during circuit strategy execution, retry number {}", i + 1);
+                    try {
+                        Thread.sleep(1000);
+                    } catch (Exception e1) {
+                        // ignore
+                    }
+                    if(i == 4) {
+                        logger.error("All quotes during circuit strategy execution could not be fetched, DEBUGGGGGGGGGGG WHYYYY");
+                        return;
+                    }
+                }
+            }
+            ArrayList<Long> tokensToSubscribe = new ArrayList<>();
+            for(String key : quotes.keySet()) {
+                Quote q = quotes.get(key);
+                if(q.lastPrice == q.upperCircuitLimit || q.lastPrice == q.lowerCircuitLimit) {
+                    String optionType = q.lastPrice == q.upperCircuitLimit ? "CE" : "PE";
+                    Instrument circuitInst = StrategyUtil.findSpecificInstrument(nameToOptions.get(StrategyUtil.removeExchange(key)), q.lastPrice, optionType);
+                    tokensToSubscribe.add(circuitInst.instrument_token);
+                    stockToCircuitOption.put(key, circuitInst);
+                    logger.info("Stock {} is in circuit for the last 3 minutes, started tracking its option {}.", key, circuitInst.tradingsymbol);
+                }
+            }
+            tickerManager.subscribeTokenQuote(tokensToSubscribe);
+        }
     }
 
     public List<ServerTradeDto> getAllTrades(boolean shouldClear) {
