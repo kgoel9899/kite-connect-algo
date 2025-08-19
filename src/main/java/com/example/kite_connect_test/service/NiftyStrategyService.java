@@ -214,7 +214,6 @@ public class NiftyStrategyService implements TickListener {
         OrderParams legOrder = StrategyUtil.mapLegToOrderParams(leg, tradeItem.getIntraday(), isExiting);
         Order response = kiteConnect.placeOrder(legOrder, Constants.VARIETY_REGULAR);
         boolean placed = false;
-        // TODO rate limit this, for exiting we can use the tick as well
         logger.info("Sleeping for 50ms before checking the order history");
         Thread.sleep(50);
         for (int rep = 0; rep < (isExiting ? 500 : 10); rep++) { // if exiting, try for 100 seconds otherwise 2 seconds
@@ -746,18 +745,19 @@ public class NiftyStrategyService implements TickListener {
                 newTrades = emaSupertrendStrategy.getEmaCrossTrades(emaCross, niftyKey, nameToOptions.get(StrategyUtil.removeExchange(niftyKey)), kiteConnect);
             }
             int failedCount = 0, newTotal = newTrades.size();
-            for(int i=0;i<newTrades.size();i++) {
-                if(!executeTrade(newTrades.get(i))) {
-                    failedCount++;
+            if(newTotal > 0) {
+                for (int i = 0; i < newTotal; i++) {
+                    if (!executeTrade(newTrades.get(i))) {
+                        failedCount++;
+                    }
                 }
-            }
-            // TODO Remove
-            logger.error("Failed: {}, newTotal: {}, size: {}", failedCount, newTotal, newTrades.size());
-            if(failedCount == newTotal) {
-                logger.warn("All ema trades did not get executed, resetting the values to take future trades properly.");
-                emaSupertrendStrategy.resetValues();
-            } else {
-                emaSupertrendStrategy.successfulTradesExecution();
+                if (failedCount == newTotal) {
+                    logger.warn("All ema trades did not get executed, resetting the values to take future trades properly.");
+                    emaSupertrendStrategy.resetValues();
+                } else {
+                    logger.info("Ema trades placed successfully.");
+                    emaSupertrendStrategy.successfulTradesExecution();
+                }
             }
         } catch (IOException | KiteException e) {
             logger.error("Unable to fetch 5 minute candle for ema crossover strategy, can't place any orders related to this now.");
@@ -884,24 +884,26 @@ public class NiftyStrategyService implements TickListener {
         }
         tickerManager.subscribeToken(takeInstsToken);
         int total = takeInsts.size();
-        String[] keys = new String[total];
-        int ind = 0;
-        Map<String, Instrument> keyToInst = new HashMap<>();
-        for (Instrument inst : takeInsts) {
-            String key = StrategyUtil.getInstrumentKey(inst);
-            keys[ind++] = key;
-            keyToInst.put(key, inst);
-        }
-        Map<String, Quote> quotes = StrategyUtil.getQuote(keys, kiteConnect);
-        try {
-            Thread.sleep(50);
-        } catch (Exception e) {
-            // ignore
-        }
-        for (String s : keys) {
-            Instrument optionInst = keyToInst.get(s);
-            tickerManager.updateTokenQuoteInfo(optionInst.instrument_token, quotes.get(s));
-            pendingNumericalOptionInsts.add(optionInst);
+        if(total > 0) {
+            String[] keys = new String[total];
+            int ind = 0;
+            Map<String, Instrument> keyToInst = new HashMap<>();
+            for (Instrument inst : takeInsts) {
+                String key = StrategyUtil.getInstrumentKey(inst);
+                keys[ind++] = key;
+                keyToInst.put(key, inst);
+            }
+            Map<String, Quote> quotes = StrategyUtil.getQuote(keys, kiteConnect);
+            try {
+                Thread.sleep(50);
+            } catch (Exception e) {
+                // ignore
+            }
+            for (String s : keys) {
+                Instrument optionInst = keyToInst.get(s);
+                tickerManager.updateTokenQuoteInfo(optionInst.instrument_token, quotes.get(s));
+                pendingNumericalOptionInsts.add(optionInst);
+            }
         }
         Set<Instrument> pendingNumericalCopy = new HashSet<>(pendingNumericalOptionInsts);
         for (Instrument tradeInst : pendingNumericalCopy) {
