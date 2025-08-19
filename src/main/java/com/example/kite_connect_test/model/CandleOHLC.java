@@ -2,7 +2,11 @@ package com.example.kite_connect_test.model;
 
 import lombok.AllArgsConstructor;
 import lombok.Data;
-import lombok.NoArgsConstructor;
+
+import java.time.Instant;
+import java.time.LocalDateTime;
+import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
 
 @Data
 @AllArgsConstructor
@@ -25,5 +29,23 @@ public class CandleOHLC {
         this.high = Math.max(this.high, price);
         this.low = Math.min(this.low, price);
         this.close = price;
+    }
+
+    public String getFormattedTime() {
+        LocalDateTime dateTime = Instant.ofEpochMilli(startTime)
+                .atZone(ZoneId.of("Asia/Kolkata"))
+                .toLocalDateTime();
+        return dateTime.format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss"));
+    }
+
+    @Override
+    public String toString() {
+        return "CandleOHLC{" +
+                "time=" + getFormattedTime() +
+                ", open=" + open +
+                ", high=" + high +
+                ", low=" + low +
+                ", close=" + close +
+                '}';
     }
 }

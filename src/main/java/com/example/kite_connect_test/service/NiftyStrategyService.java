@@ -767,48 +767,52 @@ public class NiftyStrategyService implements TickListener {
 
     @Override
     public void initNumericalStrategyData() {
-        logger.info("Initializing numerical strategy data points.");
-        updateFnoStocksList();
-        // TODO - will work properly only for < 500 instruments
-        int total = fnoStocksInsts.size();
-        String[] keys = new String[total];
-        int ind = 0;
-        Map<String, Instrument> keyToInst = new HashMap<>();
-        for (Instrument inst : fnoStocksInsts) {
-            String key = StrategyUtil.getInstrumentKey(inst);
-            keys[ind++] = key;
-            keyToInst.put(key, inst);
-        }
-        // to reduce network calls, subscribe all at once
-        ArrayList<Long> tokensToSubscribe = new ArrayList<>();
-        Map<String, Quote> quotes = StrategyUtil.getQuote(keys, kiteConnect);
-        for (String s : keys) {
-            Instrument inst = keyToInst.get(s);
-            double close = quotes.get(s).ohlc.close;
-            double p2h = close * 1.02;
-            double p2l = close * 0.98;
-            double p3h = close * 1.03;
-            double p3l = close * 0.97;
-            double high = quotes.get(s).ohlc.high;
-            double low = quotes.get(s).ohlc.low;
-            if (high > p3h || low < p3l) {
-                // if stock already moved more than 3%, track only for circuit limits
-                logger.info("Stock {} already moved more than 3%, not tracking numerical. Just track for circuit limits", inst.tradingsymbol);
-                fnoStockTwoPDone.add(s);
-                fnoStockThreePDone.add(s);
-                fnoStockTaken.add(s);
-            } else if (high > p2h || low < p2l) {
-                // 3% tracking
-                logger.info("Stock {} already moved more than 2%, tracking only for 3%", inst.tradingsymbol);
-                fnoStockTwoPDone.add(s);
-                fnoStockTaken.add(s);
-            } else {
-                logger.info("Stock {} moved less than 2%, tracking for 2% and 3%", inst.tradingsymbol);
+        try {
+            logger.info("Initializing numerical strategy data points.");
+            updateFnoStocksList();
+            // TODO - will work properly only for < 500 instruments
+            int total = fnoStocksInsts.size();
+            String[] keys = new String[total];
+            int ind = 0;
+            Map<String, Instrument> keyToInst = new HashMap<>();
+            for (Instrument inst : fnoStocksInsts) {
+                String key = StrategyUtil.getInstrumentKey(inst);
+                keys[ind++] = key;
+                keyToInst.put(key, inst);
             }
-            tokensToSubscribe.add(inst.instrument_token);
+            // to reduce network calls, subscribe all at once
+            ArrayList<Long> tokensToSubscribe = new ArrayList<>();
+            Map<String, Quote> quotes = StrategyUtil.getQuote(keys, kiteConnect);
+            for (String s : keys) {
+                Instrument inst = keyToInst.get(s);
+                double close = quotes.get(s).ohlc.close;
+                double p2h = close * 1.02;
+                double p2l = close * 0.98;
+                double p3h = close * 1.03;
+                double p3l = close * 0.97;
+                double high = quotes.get(s).ohlc.high;
+                double low = quotes.get(s).ohlc.low;
+                if (high > p3h || low < p3l) {
+                    // if stock already moved more than 3%, track only for circuit limits
+                    logger.info("Stock {} already moved more than 3%, not tracking numerical. Just track for circuit limits", inst.tradingsymbol);
+                    fnoStockTwoPDone.add(s);
+                    fnoStockThreePDone.add(s);
+                    fnoStockTaken.add(s);
+                } else if (high > p2h || low < p2l) {
+                    // 3% tracking
+                    logger.info("Stock {} already moved more than 2%, tracking only for 3%", inst.tradingsymbol);
+                    fnoStockTwoPDone.add(s);
+                    fnoStockTaken.add(s);
+                } else {
+                    logger.info("Stock {} moved less than 2%, tracking for 2% and 3%", inst.tradingsymbol);
+                }
+                tokensToSubscribe.add(inst.instrument_token);
+            }
+            tickerManager.subscribeTokenQuote(tokensToSubscribe);
+            numericalDataInitialized = true;
+        } catch(Exception e) {
+            logger.error("Error initializing numerical strategy data {}" , e.getStackTrace());
         }
-        tickerManager.subscribeTokenQuote(tokensToSubscribe);
-        numericalDataInitialized = true;
     }
 
     @Scheduled(cron = "1 15-59 9 * * *", zone = "Asia/Kolkata")
@@ -893,16 +897,28 @@ public class NiftyStrategyService implements TickListener {
                 keys[ind++] = key;
                 keyToInst.put(key, inst);
             }
-            Map<String, Quote> quotes = StrategyUtil.getQuote(keys, kiteConnect);
-            try {
-                Thread.sleep(50);
-            } catch (Exception e) {
-                // ignore
-            }
-            for (String s : keys) {
-                Instrument optionInst = keyToInst.get(s);
-                tickerManager.updateTokenQuoteInfo(optionInst.instrument_token, quotes.get(s));
-                pendingNumericalOptionInsts.add(optionInst);
+            Map<String, Quote> quotes;
+            for(int i=0;i<5;i++) {
+                try {
+                    quotes = StrategyUtil.getQuote(keys, kiteConnect);
+                    Thread.sleep(50);
+                    for (String s : keys) {
+                        Instrument optionInst = keyToInst.get(s);
+                        tickerManager.updateTokenQuoteInfo(optionInst.instrument_token, quotes.get(s));
+                        pendingNumericalOptionInsts.add(optionInst);
+                    }
+                    break;
+                } catch (Exception e) {
+                    logger.warn("Probably all quotes could not be fetched, retry number {}", i + 1);
+                    try {
+                        Thread.sleep(1000);
+                    } catch (Exception e1) {
+                        // ignore
+                    }
+                    if(i == 4) {
+                        logger.error("All numerical quotes could not be fetched, DEBUGGGGGGGGGGG WHYYYY");
+                    }
+                }
             }
         }
         Set<Instrument> pendingNumericalCopy = new HashSet<>(pendingNumericalOptionInsts);
@@ -1003,9 +1019,7 @@ public class NiftyStrategyService implements TickListener {
                 continue;
             }
             CandleOHLC candle = candleService.getLastNSeconds(inst.instrument_token, 180);
-            if(candle == null) {
-                logger.warn("Last 3 minute candle came out to be null for the stock {}", inst.tradingsymbol);
-            } else if(candle.getLow() == candle.getHigh() && candle.getLow() == candle.getOpen()) {
+            if(candle != null && candle.getLow() == candle.getHigh() && candle.getLow() == candle.getOpen()) {
                 double stockOpen = tickerManager.getOpenPrice(inst.instrument_token);
                 String optionType = candle.getLow() >= stockOpen ? "CE" : "PE";
                 Instrument circuitInst = StrategyUtil.findSpecificInstrument(nameToOptions.get(StrategyUtil.removeExchange(key)), candle.getLow(), optionType);
@@ -1067,5 +1081,14 @@ public class NiftyStrategyService implements TickListener {
             activeTrades.put(tradeId, trade);
         } else trade = activeTrades.get(tradeId);
         return convertToDto(trade);
+    }
+
+//    @Scheduled(cron = "0/15 15-59 9 * * MON-FRI", zone = "Asia/Kolkata")
+//    @Scheduled(cron = "0/15 * 10-15 * * MON-FRI", zone = "Asia/Kolkata")
+    private void candleSimulator() {
+        for(Instrument inst : fnoStocksInsts) {
+            CandleOHLC candle = candleService.getLastNSeconds(inst.instrument_token, 15);
+            if(candle != null && candle.getHigh() == candle.getLow()) logger.info("{} -> {}", inst.tradingsymbol, candle);
+        }
     }
 }

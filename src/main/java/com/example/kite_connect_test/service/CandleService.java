@@ -50,13 +50,11 @@ public class CandleService {
 
     public CandleOHLC getLastNSeconds(long token, int seconds) {
         Deque<CandleOHLC> deque = last15sCandles.get(token);
-        if (deque == null || deque.isEmpty() || deque.size() < 2) { // at least 30 seconds candle has to be there
+        int count = seconds / 15;
+        if (deque == null || deque.size() < count) {
             return null;
         }
-        int size = deque.size();
-        int count = Math.min(seconds / 15, size);
         List<CandleOHLC> candles = new ArrayList<>(count);
-
         Iterator<CandleOHLC> it = deque.descendingIterator();
         while (it.hasNext() && candles.size() < count) {
             candles.add(it.next());
