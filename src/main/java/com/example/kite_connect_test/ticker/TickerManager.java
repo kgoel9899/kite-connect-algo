@@ -13,6 +13,9 @@ import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
+import java.time.Duration;
+import java.time.LocalTime;
+import java.time.ZoneId;
 import java.util.*;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -40,10 +43,26 @@ public class TickerManager {
 
         ticker.setOnConnectedListener(() -> {
             logger.trace("Ticker connected");
-            if(!initialized) {
+            if (!initialized) {
                 initialized = true;
-                for(TickListener listener : listeners) {
-                    listener.initNumericalStrategyData();
+                LocalTime now = LocalTime.now(ZoneId.of("Asia/Kolkata"));
+                LocalTime startTime = LocalTime.of(9, 29);
+                if (now.isBefore(startTime)) {
+                    // Schedule to run at 9:30
+                    long delayMillis = Duration.between(now, startTime).toMillis();
+                    ScheduledExecutorService scheduler = Executors.newSingleThreadScheduledExecutor();
+                    scheduler.schedule(() -> {
+                        for (TickListener listener : listeners) {
+                            listener.initNumericalStrategyData();
+                        }
+                        scheduler.shutdown();
+                    }, delayMillis, TimeUnit.MILLISECONDS);
+                } else {
+                    for (TickListener listener : listeners) {
+                        listener.initNumericalStrategyData();
+                    }
+                }
+                for (TickListener listener : listeners) {
                     listener.initEmaCrossoverData();
                 }
             }

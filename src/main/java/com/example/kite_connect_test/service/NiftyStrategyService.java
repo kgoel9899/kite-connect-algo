@@ -23,12 +23,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 
-import java.io.BufferedWriter;
 import java.io.IOException;
-import java.nio.file.Files;
-import java.nio.file.Path;
-import java.nio.file.Paths;
-import java.nio.file.StandardOpenOption;
 import java.util.*;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -716,8 +711,10 @@ public class NiftyStrategyService implements TickListener {
         emaCrossoverInitialized = true;
     }
 
-    @Scheduled(cron = "1 15-59/5 9 * * *", zone = "Asia/Kolkata")
-    @Scheduled(cron = "1 0/5 10-15 * * *", zone = "Asia/Kolkata")
+    // 9:20 to 14:30
+    @Scheduled(cron = "1 20-59/5 9 * * *", zone = "Asia/Kolkata")
+    @Scheduled(cron = "1 0/5 10-13 * * *", zone = "Asia/Kolkata")
+    @Scheduled(cron = "1 0-30/5 14 * * *", zone = "Asia/Kolkata")
     public void executeEmaCrossoverOrder() {
         if(!emaCrossoverInitialized) {
             return;
@@ -783,6 +780,11 @@ public class NiftyStrategyService implements TickListener {
             // to reduce network calls, subscribe all at once
             ArrayList<Long> tokensToSubscribe = new ArrayList<>();
             Map<String, Quote> quotes = StrategyUtil.getQuote(keys, kiteConnect);
+            try {
+                Thread.sleep(50);
+            } catch (Exception e) {
+                // ignore
+            }
             for (String s : keys) {
                 Instrument inst = keyToInst.get(s);
                 double close = quotes.get(s).ohlc.close;
@@ -815,8 +817,10 @@ public class NiftyStrategyService implements TickListener {
         }
     }
 
-    @Scheduled(cron = "1 15-59 9 * * *", zone = "Asia/Kolkata")
-    @Scheduled(cron = "1 * 10-15 * * *", zone = "Asia/Kolkata")
+    // 9:30 to 14:30
+    @Scheduled(cron = "1 30-59 9 * * *", zone = "Asia/Kolkata")
+    @Scheduled(cron = "1 * 10-13 * * *", zone = "Asia/Kolkata")
+    @Scheduled(cron = "1 0-30 14 * * *", zone = "Asia/Kolkata")
     public void executeNumericalStrategyTrades() {
         if (!numericalDataInitialized) {
             return;
@@ -959,8 +963,10 @@ public class NiftyStrategyService implements TickListener {
         }
     }
 
+    // 9:15 to 14:30
     @Scheduled(cron = "2 15-59 9 * * *", zone = "Asia/Kolkata")
-    @Scheduled(cron = "2 * 10-15 * * *", zone = "Asia/Kolkata")
+    @Scheduled(cron = "2 * 10-13 * * *", zone = "Asia/Kolkata")
+    @Scheduled(cron = "2 0-30 14 * * *", zone = "Asia/Kolkata")
     public void executeCircuitTrades() {
         for(Instrument inst : fnoStocksInsts) {
             String key = StrategyUtil.getInstrumentKey(inst);
@@ -1009,8 +1015,9 @@ public class NiftyStrategyService implements TickListener {
         }
     }
 
+    // 9:18 to 13:57
     @Scheduled(cron = "10 18-59/3 9 * * *", zone = "Asia/Kolkata")
-    @Scheduled(cron = "10 0/3 10-15 * * *", zone = "Asia/Kolkata")
+    @Scheduled(cron = "10 0/3 10-13 * * *", zone = "Asia/Kolkata")
     public void runEvery3MinForCircuitStrategyExecution() {
         List<Instrument> takeInsts = new ArrayList<>();
         for (Instrument inst : fnoStocksInsts) {
