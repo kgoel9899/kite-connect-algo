@@ -103,7 +103,13 @@ public class StrategyUtil {
     }
     public static Map<String, Quote> getQuote(String[] instrumentKeys, KiteConnect kiteConnect) throws RuntimeException {
         try {
-            return kiteConnect.getQuote(instrumentKeys);
+            Map<String, Quote> quotes = kiteConnect.getQuote(instrumentKeys);
+            try {
+                Thread.sleep(50);
+            } catch (Exception e) {
+                // ignore
+            }
+            return quotes;
         } catch (IOException | KiteException e) {
             logger.error("Quote not available for some tokens, possibly API limit hit");
             throw new RuntimeException(e);
@@ -157,13 +163,19 @@ public class StrategyUtil {
             logger.error("Failed to parse the Date for candle information. From - {}, To - {}", fromDateStr, toDateStr);
             return new HistoricalData();
         }
-        return kiteConnect.getHistoricalData(
+        HistoricalData data = kiteConnect.getHistoricalData(
                 fromDate,
                 toDate,
                 String.valueOf(token),
                 tfCandle,
                 false, true
         );
+        try {
+            Thread.sleep(50);
+        } catch (Exception e) {
+            // ignore
+        }
+        return data;
     }
 
     private static byte[] asByteArray(UUID uuid) {

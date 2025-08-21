@@ -802,11 +802,6 @@ public class NiftyStrategyService implements TickListener {
             // to reduce network calls, subscribe all at once
             ArrayList<Long> tokensToSubscribe = new ArrayList<>();
             Map<String, Quote> quotes = StrategyUtil.getQuote(keys, kiteConnect);
-            try {
-                Thread.sleep(50);
-            } catch (Exception e) {
-                // ignore
-            }
             for (String s : keys) {
                 Instrument inst = keyToInst.get(s);
                 double close = quotes.get(s).ohlc.close;
@@ -927,7 +922,6 @@ public class NiftyStrategyService implements TickListener {
             for(int i=0;i<5;i++) {
                 try {
                     quotes = StrategyUtil.getQuote(keys, kiteConnect);
-                    Thread.sleep(50);
                     for (String s : keys) {
                         Instrument optionInst = keyToInst.get(s);
                         tickerManager.updateTokenQuoteInfo(optionInst.instrument_token, quotes.get(s));
@@ -955,8 +949,8 @@ public class NiftyStrategyService implements TickListener {
                 continue;
             }
             if (optionHigh == tickerManager.getLtp(tradeInst.instrument_token)) {
-                logger.warn("Stock {} is trading around 2-3% levels, and the option {} high is: {} same as ltp, skipping it in this run.", tradeInst.name, tradeInst.tradingsymbol, optionHigh);
-                continue;
+                logger.warn("Stock {} is trading around 2-3% levels, and the option {} high is: {} same as ltp, will place a limit order 0.75% above the high.", tradeInst.name, tradeInst.tradingsymbol, optionHigh);
+                optionHigh *= 1.0075;
             }
             pendingNumericalOptionInsts.remove(tradeInst);
             logger.info("Stock {} is trading around 2-3% levels, placing a limit order of option {} at {}", tradeInst.name, tradeInst.tradingsymbol, optionHigh);
@@ -1066,8 +1060,6 @@ public class NiftyStrategyService implements TickListener {
             for(int i=0;i<5;i++) {
                 try {
                     quotes = StrategyUtil.getQuote(keys, kiteConnect);
-                    Thread.sleep(50);
-                    break;
                 } catch (Exception e) {
                     logger.error("Probably all quotes could not be fetched during circuit strategy execution, retry number {}", i + 1);
                     try {
@@ -1146,6 +1138,13 @@ public class NiftyStrategyService implements TickListener {
             activeTrades.put(tradeId, trade);
         } else trade = activeTrades.get(tradeId);
         return convertToDto(trade);
+    }
+
+    // Runs every day at 14:33:00
+    @Scheduled(cron = "0 33 14 * * MON-FRI")
+    public void clearPendingOrders() {
+        pendingOrders.clear();
+        logger.info("Cleared all the pending orders.");
     }
 
 //    @Scheduled(cron = "0/15 15-59 9 * * MON-FRI", zone = "Asia/Kolkata")
