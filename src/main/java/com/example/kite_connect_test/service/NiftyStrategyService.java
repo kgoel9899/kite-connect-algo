@@ -993,15 +993,15 @@ public class NiftyStrategyService implements TickListener {
                     logger.warn("Stock {} is in circuit, but the option {} high is: {}, probably tick has not arrived yet.", inst.tradingsymbol, tradeInst.tradingsymbol, optionHigh);
                     continue;
                 }
-                if(optionHigh == tickerManager.getLtp(tradeInst.instrument_token)) {
-                    logger.warn("Stock {} is in circuit, and the option {} high is: {} same as ltp, skipping it in this run.", inst.tradingsymbol, tradeInst.tradingsymbol, optionHigh);
-                    continue;
-                }
                 stockToCircuitOption.remove(key);
                 CandleOHLC candle = candleService.getLastNSeconds(inst.instrument_token, 60);
                 if(candle != null && candle.getLow() != candle.getHigh()) {
                     logger.info("Circuit has been opened for the stock {} before placing any orders, removing its circuit trade.", inst.tradingsymbol);
                     continue;
+                }
+                if(optionHigh == tickerManager.getLtp(tradeInst.instrument_token)) {
+                    logger.warn("Stock {} is in circuit, and the option {} high is: {} same as ltp, will place a limit order 0.75% above the high.", inst.tradingsymbol, tradeInst.tradingsymbol, optionHigh);
+                    optionHigh *= 1.0075;
                 }
                 logger.info("Stock {} is in circuit, placing a limit order of option {} at {}", inst.tradingsymbol, tradeInst.tradingsymbol, optionHigh);
                 int lot = tradeInst.lot_size;
