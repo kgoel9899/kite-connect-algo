@@ -233,7 +233,7 @@
       const index = document.getElementById('indexSelect').value;
       const lotSize = lotSizes[index];
       const strikeStep = strikeSteps[index];
-      const defaultExpiry = 'Monthly';
+      const defaultExpiry = 'Weekly';
 
       const legRow = document.createElement("div");
       legRow.className = "leg-row";
@@ -249,8 +249,8 @@
           <option value="PE">PE</option>
         </select>
         <select class="positionType">
-          <option value="BUY">BUY</option>
           <option value="SELL">SELL</option>
+          <option value="BUY">BUY</option>
         </select>
         <input type="number" class="spotPriceInput" placeholder="Spot Price" style="width: 100px;" />
         <input type="number" class="slInput" placeholder="SL ₹ (optional)" style="width: 100px;" />
