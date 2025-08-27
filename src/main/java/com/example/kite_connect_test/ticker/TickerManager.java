@@ -18,7 +18,6 @@ import java.time.LocalTime;
 import java.time.ZoneId;
 import java.util.*;
 import java.util.concurrent.*;
-import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.stream.Collectors;
 
 @Component
@@ -32,7 +31,6 @@ public class TickerManager {
     private final BlockingQueue<Order> orderUpdates = new LinkedBlockingQueue<>();
     private final ExecutorService kiteOrderProcessor = Executors.newSingleThreadExecutor(); // Ensures 1-at-a-time
     private static final Logger logger = LoggerFactory.getLogger(TickerManager.class);
-    AtomicBoolean isTickProcessing = new AtomicBoolean(false);
     private boolean initialized = false;
 
     @Autowired
@@ -96,31 +94,8 @@ public class TickerManager {
                 unsubscribeToken(toUpdateTokens);
                 subscribeToken(toUpdateTokens);
             }
-            // TODO use this if you see any throttling or dropped messages.
-//            // Switch tokens from modeQuote → modeLTP in batches
-//            for (int i = 0; i < toUpdateTokens.size(); i += BATCH_SIZE) {
-//                List<Long> batch = toUpdateTokens.subList(i, Math.min(i + BATCH_SIZE, toUpdateTokens.size()));
-//                quoteTokens.removeAll(batch);
-//                unsubscribeToken(new ArrayList<>(batch));
-//                subscribeToken(new ArrayList<>(batch)); // sets modeLTP
-//                try {
-//                    Thread.sleep(20); // optional small pause to avoid WebSocket overload
-//                } catch (InterruptedException e) {
-//                    Thread.currentThread().interrupt();
-//                }
-//            }
-            if (!isTickProcessing.compareAndSet(false, true)) {
-                // Already running, skip this invocation
-                return;
-            }
-            try {
-                for (TickListener listener : listeners) {
-                    listener.onLtpUpdate();
-                }
-            } catch (Exception e) {
-                logger.error("Some exception occurred {}", e.getStackTrace());
-            } finally {
-                isTickProcessing.set(false); // Allow next execution
+            for (TickListener listener : listeners) {
+                listener.onLtpUpdate();
             }
         });
 
