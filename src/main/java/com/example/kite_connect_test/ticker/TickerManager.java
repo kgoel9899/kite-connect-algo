@@ -18,6 +18,7 @@ import java.time.LocalTime;
 import java.time.ZoneId;
 import java.util.*;
 import java.util.concurrent.*;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.stream.Collectors;
 
 @Component
@@ -29,9 +30,9 @@ public class TickerManager {
     private final Map<Long, MyOHLC> latestTicks = new ConcurrentHashMap<>();
     private final List<TickListener> listeners = new CopyOnWriteArrayList<>();
     private final BlockingQueue<Order> orderUpdates = new LinkedBlockingQueue<>();
-    private final BlockingQueue<Tick> tickQueue = new LinkedBlockingQueue<>();
     private final ExecutorService kiteOrderProcessor = Executors.newSingleThreadExecutor(); // Ensures 1-at-a-time
     private static final Logger logger = LoggerFactory.getLogger(TickerManager.class);
+    AtomicBoolean isTickProcessing = new AtomicBoolean(false);
     private boolean initialized = false;
 
     @Autowired
@@ -64,14 +65,62 @@ public class TickerManager {
                 for (TickListener listener : listeners) {
                     listener.initEmaCrossoverData();
                 }
-                startTickProcessor();
-                startListenerNotifier();
             }
         });
 
         ticker.setOnTickerArrivalListener(ticks -> {
+            ArrayList<Long> toUpdateTokens = new ArrayList<>();
             for (Tick tick : ticks) {
-                tickQueue.offer(tick); // super fast, no blocking
+                long token = tick.getInstrumentToken();
+                MyOHLC ohlc = latestTicks.get(token);
+                double ltp = tick.getLastTradedPrice();
+                if(quoteTokens.contains(token)) {
+                    ohlc.setOpen(tick.getOpenPrice());
+                    ohlc.setHigh(tick.getHighPrice());
+                    ohlc.setLow(tick.getLowPrice());
+                    ohlc.setClose(tick.getClosePrice());
+                    ohlc.setLtp(ltp);
+                    toUpdateTokens.add(token);
+                } else {
+                    synchronized (ohlc) {
+                        ohlc.updateHigh(ltp);
+                        ohlc.updateLow(ltp);
+                        ohlc.setLtp(ltp);
+                    }
+                }
+                candleService.onTick(token, ltp);
+            }
+            if(!toUpdateTokens.isEmpty()) {
+                logger.info("Modified {} number of tokens ticks from modeQuote to modeLTP", toUpdateTokens.size());
+                toUpdateTokens.forEach(quoteTokens::remove);
+                unsubscribeToken(toUpdateTokens);
+                subscribeToken(toUpdateTokens);
+            }
+            // TODO use this if you see any throttling or dropped messages.
+//            // Switch tokens from modeQuote → modeLTP in batches
+//            for (int i = 0; i < toUpdateTokens.size(); i += BATCH_SIZE) {
+//                List<Long> batch = toUpdateTokens.subList(i, Math.min(i + BATCH_SIZE, toUpdateTokens.size()));
+//                quoteTokens.removeAll(batch);
+//                unsubscribeToken(new ArrayList<>(batch));
+//                subscribeToken(new ArrayList<>(batch)); // sets modeLTP
+//                try {
+//                    Thread.sleep(20); // optional small pause to avoid WebSocket overload
+//                } catch (InterruptedException e) {
+//                    Thread.currentThread().interrupt();
+//                }
+//            }
+            if (!isTickProcessing.compareAndSet(false, true)) {
+                // Already running, skip this invocation
+                return;
+            }
+            try {
+                for (TickListener listener : listeners) {
+                    listener.onLtpUpdate();
+                }
+            } catch (Exception e) {
+                logger.error("Some exception occurred {}", e.getStackTrace());
+            } finally {
+                isTickProcessing.set(false); // Allow next execution
             }
         });
 
@@ -87,55 +136,6 @@ public class TickerManager {
         ticker.setMaximumRetryInterval(30);
         ticker.connect();
         startKiteOrderUpdateProcessor(); // Start order update processing after WebSocket connection
-    }
-
-    private void startTickProcessor() {
-        ArrayList<Long> toUpdateTokens = new ArrayList<>();
-        Thread worker = new Thread(() -> {
-            while (true) {
-                try {
-                    Tick tick = tickQueue.take();
-                    long token = tick.getInstrumentToken();
-                    MyOHLC ohlc = latestTicks.get(token);
-                    double ltp = tick.getLastTradedPrice();
-                    if (quoteTokens.contains(token)) {
-                        ohlc.setOpen(tick.getOpenPrice());
-                        ohlc.setHigh(tick.getHighPrice());
-                        ohlc.setLow(tick.getLowPrice());
-                        ohlc.setClose(tick.getClosePrice());
-                        ohlc.setLtp(ltp);
-                        toUpdateTokens.add(token);
-                    } else {
-                        synchronized (ohlc) {
-                            ohlc.updateHigh(ltp);
-                            ohlc.updateLow(ltp);
-                            ohlc.setLtp(ltp);
-                        }
-                    }
-                    candleService.onTick(token, ltp);
-                } catch (Exception e) {
-                    // ignore
-                }
-                if (!toUpdateTokens.isEmpty() && toUpdateTokens.size() == quoteTokens.size()) {
-                    logger.info("Modified {} number of tokens ticks from modeQuote to modeLTP", toUpdateTokens.size());
-                    toUpdateTokens.forEach(quoteTokens::remove);
-                    unsubscribeToken(toUpdateTokens);
-                    subscribeToken(toUpdateTokens);
-                    toUpdateTokens.clear();
-                }
-            }
-        }, "Tick-Processor-Thread");
-        worker.setDaemon(true);
-        worker.start();
-    }
-
-    private void startListenerNotifier() {
-        ScheduledExecutorService notifier = Executors.newSingleThreadScheduledExecutor();
-        notifier.scheduleAtFixedRate(() -> {
-            for (TickListener listener : listeners) {
-                listener.onLtpUpdate();
-            }
-        }, 0, 300, TimeUnit.MILLISECONDS);
     }
 
     public void updateTokenQuoteInfo(long token, Quote q) {
