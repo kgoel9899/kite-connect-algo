@@ -192,10 +192,7 @@ public class NiftyStrategyService implements TickListener {
     private void saveTrade(TradeItem tradeItem) {
         dynamoDbService.saveTradeInDb(tradeItem);
         ServerTradeDto serverTradeDto = convertToDto(tradeItem);
-        if(!tradeItem.getReal() && StrategyUtil.isDevEnv(activeProfile)) {
-            // only show real trades in prod env, to save costs
-            webSocketPublisher.sendTradeUpdate(serverTradeDto);
-        }
+        webSocketPublisher.sendTradeUpdate(serverTradeDto);
         activeTrades.put(tradeItem.getTradeId(), tradeItem);
         logger.info("Trade saved in DB: {}", tradeItem.getTradeId());
     }
@@ -1098,15 +1095,6 @@ public class NiftyStrategyService implements TickListener {
             for (TradeItem trade : trades) {
                 activeTrades.put(trade.getTradeId(), trade);
             }
-        }
-        if(!StrategyUtil.isDevEnv(activeProfile)) {
-            Map<String, TradeItem> realTrades = new HashMap<>();
-            for (TradeItem trade : activeTrades.values()) {
-                if (trade.getReal()) {
-                    realTrades.put(trade.getTradeId(), trade);
-                }
-            }
-            return realTrades.values().stream().map(this::convertToDto).collect(Collectors.toList());
         }
         return activeTrades.values().stream().map(this::convertToDto).collect(Collectors.toList());
     }
