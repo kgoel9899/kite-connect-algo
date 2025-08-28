@@ -452,6 +452,7 @@ public class NiftyStrategyService implements TickListener {
                 exitLeg(trade.getTradeId(), i);
             }
         }
+        activeTrades.remove(trade.getTradeId());
         return true;
     }
 
@@ -492,6 +493,7 @@ public class NiftyStrategyService implements TickListener {
                 logger.error("DEBUGG IT - Exiting leg {} of trade {} failed {}", leg.getSymbol(), tradeId, e.getStackTrace());
                 return false;
             }
+            if(leg.getEntryPrice() == null) return true;
         } else leg.setExitPrice(getInstLTP(leg.getInsToken()));
         logger.info("Leg {} of trade {} successfully exited.", leg.getSymbol(), tradeId);
         updateTradeAfterLegExited(trade, leg);
