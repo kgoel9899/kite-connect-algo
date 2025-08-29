@@ -1131,7 +1131,7 @@ public class NiftyStrategyService implements TickListener {
     }
 
     // Runs every day at 14:33:00
-    @Scheduled(cron = "0 33 14 * * MON-FRI")
+    @Scheduled(cron = "0 33 14 * * MON-FRI", zone = "Asia/Kolkata")
     public void clearPendingOrders() {
         pendingOrders.clear();
         logger.info("Cleared all the pending orders.");
