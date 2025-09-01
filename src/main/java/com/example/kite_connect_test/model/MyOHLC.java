@@ -11,12 +11,14 @@ public class MyOHLC {
     double low;
     double close;
     double ltp;
+    double avg;
     public MyOHLC() {
         open = -1;
         high = -1;
         low = Integer.MAX_VALUE;
         close = -1;
         ltp = -1;
+        avg = 1e9;
     }
     public void updateHigh(double p) {
         high = Math.max(high, p);

@@ -53,7 +53,6 @@ public class NiftyStrategyService implements TickListener {
     private final Set<Instrument> fnoStocksInsts = new HashSet<>();
     private final Map<String, List<Instrument>> nameToOptions = new HashMap<>();
     private final Map<String, Instrument> stockToCircuitOption = new HashMap<>();
-    private final List<String> indexLogStrikes = new ArrayList<>();
     private final Set<String> fnoStockTwoPDone = new HashSet<>();
     private final Set<String> fnoStockThreePDone = new HashSet<>();
     private final Set<String> fnoStockTaken = new HashSet<>();
@@ -273,11 +272,13 @@ public class NiftyStrategyService implements TickListener {
             TradeItem trade = new TradeItem();
             trade.setTradeId(StrategyUtil.generateShortUuid());
             trade.setIntraday(request.isIntraday());
+            trade.setStraddle(request.isStraddle());
             trade.setReal(request.isReal());
             if (request.getTakeProfitRupees() != null) trade.setTakeProfitRupees(request.getTakeProfitRupees());
             if (request.getStopLossRupees() != null) trade.setStopLossRupees(-request.getStopLossRupees());
             trade.setTrailProfitRupees(request.getTrailProfitRupees());
             trade.setTrailSlRupees(request.getTrailSlRupees());
+            ArrayList<Long> straddleTokens = new ArrayList<>();
             List<LegItem> legItems = new ArrayList<>();
             for (ClientLegDto legDto : request.getLegs()) {
                 String expiry = legDto.getExpiryType();
@@ -287,6 +288,7 @@ public class NiftyStrategyService implements TickListener {
                     return false;
                 }
                 long token = instrument.instrument_token;
+                if(trade.getStraddle()) straddleTokens.add(token);
                 LegItem leg = new LegItem();
                 leg.setInsToken(token);
                 leg.setSymbol(instrument.tradingsymbol);
@@ -297,6 +299,7 @@ public class NiftyStrategyService implements TickListener {
                 legItems.add(leg);
             }
             trade.setLegs(legItems);
+            tickerManager.subscribeTokenQuote(straddleTokens, false);
             if (!executeTrade(trade)) throw new Exception();
             return true;
         } catch (Exception | KiteException e) {
@@ -305,33 +308,30 @@ public class NiftyStrategyService implements TickListener {
         }
     }
 
-    // Sample scheduled entry: at 9:30AM on weekdays, start a new trade.
-//    @Scheduled(cron = "0 30 9 * * MON-FRI", zone = "Asia/Kolkata")
+    @Scheduled(cron = "0 45 9 * * MON-FRI", zone = "Asia/Kolkata")
     public void executeStrategy() {
         try {
             kiteConnect.getProfile();
-            double niftySpot = StrategyUtil.getSpotPrice("NSE:NIFTY 50", kiteConnect);
-            int atmStrike = (int) (Math.round(niftySpot / 50) * 50);
+            double spot = StrategyUtil.getSpotPrice("NSE:NIFTY BANK", kiteConnect); // or NSE:NIFTY 50
+            int atmStrike = (int) (Math.round(spot / 100) * 100);
             TradeItem trade = new TradeItem();
             trade.setTradeId(StrategyUtil.generateShortUuid());
             trade.setIntraday(true);
-            trade.setReal(true);
-            trade.setTakeProfitRupees(4000.0);
-            trade.setStopLossRupees(-2250.0);
-            trade.setTrailProfitRupees(2200.0);
-            trade.setTrailSlRupees(600.0);
+            trade.setReal(false);
+            trade.setStopLossRupees(-1100.0); // max loss
+            trade.setStraddle(true);
             List<LegItem> legs = new ArrayList<>();
-            Instrument ce = getInstrument("NIFTY", atmStrike, "CE", "Today");
+            Instrument ce = getInstrument("BANKNIFTY", atmStrike, "CE", "Today"); // or NIFTY
             if(ce == null) throw new Exception();
             long cetoken = ce.instrument_token;
-            Instrument pe = getInstrument("NIFTY", atmStrike, "PE", "Today");
+            Instrument pe = getInstrument("BANKNIFTY", atmStrike, "PE", "Today"); // or NIFTY
             if(pe == null) throw new Exception();
             long petoken = pe.instrument_token;
             LegItem ceLeg = new LegItem();
             ceLeg.setInsToken(cetoken);
             ceLeg.setSymbol(ce.tradingsymbol);
             ceLeg.setExchange("NFO");
-            ceLeg.setQty(75);
+            ceLeg.setQty(35);
             ceLeg.setBuysell("SELL");
             legs.add(ceLeg);
 
@@ -339,18 +339,45 @@ public class NiftyStrategyService implements TickListener {
             peLeg.setInsToken(petoken);
             peLeg.setSymbol(pe.tradingsymbol);
             peLeg.setExchange("NFO");
-            peLeg.setQty(75);
+            peLeg.setQty(35);
             peLeg.setBuysell("SELL");
             legs.add(peLeg);
 
             trade.setLegs(legs);
-            if(!StrategyUtil.isMarginEnough(trade, kiteConnect)) {
-                logger.error("Not enough margins to sell automatic straddle");
-                throw new Exception();
-            }
+            ArrayList<Long> toks = new ArrayList<>();
+            toks.add(ce.instrument_token);
+            toks.add(pe.instrument_token);
+            tickerManager.subscribeTokenQuote(toks, false);
             if(!executeTrade(trade)) throw new Exception();
         } catch (Exception | KiteException e) {
             logger.error("Unable to sell automatic atm straddle. {}", e.getStackTrace());
+        }
+    }
+
+    @Scheduled(cron = "1 46 9 * * MON-FRI", zone = "Asia/Kolkata")
+    @Scheduled(cron = "1 * 10-15 * * MON-FRI", zone = "Asia/Kolkata")
+    public void monitorStraddleExit() {
+        List<TradeItem> trades = new ArrayList<>(activeTrades.values());
+        for (TradeItem trade : trades) {
+            if (trade.getStraddle()) {
+                int delta = 8;
+                double avgSum = 0, ltpSum = 0;
+                for (LegItem leg : trade.getLegs()) {
+                    avgSum += tickerManager.getAvg(leg.getInsToken());
+                    ltpSum += tickerManager.getLtp(leg.getInsToken());
+                    if(leg.getSymbol().contains("BANKNIFTY") || leg.getSymbol().contains("FINNIFTY")) delta = 8;
+                    else if(leg.getSymbol().contains("NIFTY")) delta = 4;
+                    else if(leg.getSymbol().contains("SENSEX")) delta = 15;
+                }
+                if(avgSum < 1) {
+                    logger.warn("AVG sum is {} for the trade {}, ignoring the avg sum check", avgSum, trade.getTradeId());
+                    continue;
+                }
+                if(ltpSum > avgSum + delta) {
+                    logger.info("LTP sum {} for the straddle trade {} has crossed above the AVG: {} + delta: {} -> sum of {}. Hence exiting it.", ltpSum, trade.getTradeId(), avgSum, delta, avgSum + delta);
+                    exitTrade(trade);
+                }
+            }
         }
     }
 
@@ -826,7 +853,7 @@ public class NiftyStrategyService implements TickListener {
                 }
                 tokensToSubscribe.add(inst.instrument_token);
             }
-            tickerManager.subscribeTokenQuote(tokensToSubscribe);
+            tickerManager.subscribeTokenQuote(tokensToSubscribe, true);
             numericalDataInitialized = true;
         } catch(Exception e) {
             logger.error("Error initializing numerical strategy data {}" , e.getStackTrace());
@@ -1083,7 +1110,7 @@ public class NiftyStrategyService implements TickListener {
                     logger.info("Stock {} is in circuit for the last 3 minutes, started tracking its option {}.", key, circuitInst.tradingsymbol);
                 }
             }
-            tickerManager.subscribeTokenQuote(tokensToSubscribe);
+            tickerManager.subscribeTokenQuote(tokensToSubscribe, true);
         }
     }
 

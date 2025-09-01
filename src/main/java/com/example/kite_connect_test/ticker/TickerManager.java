@@ -78,12 +78,14 @@ public class TickerManager {
                     ohlc.setLow(tick.getLowPrice());
                     ohlc.setClose(tick.getClosePrice());
                     ohlc.setLtp(ltp);
+                    ohlc.setAvg(tick.getAverageTradePrice());
                     toUpdateTokens.add(token);
                 } else {
                     synchronized (ohlc) {
                         ohlc.updateHigh(ltp);
                         ohlc.updateLow(ltp);
                         ohlc.setLtp(ltp);
+                        ohlc.setAvg(tick.getAverageTradePrice());
                     }
                 }
                 candleService.onTick(token, ltp);
@@ -163,13 +165,15 @@ public class TickerManager {
         }
     }
 
-    public void subscribeTokenQuote(ArrayList<Long> tokens) {
+    public void subscribeTokenQuote(ArrayList<Long> tokens, boolean shouldConvertToLTP) {
         // Filter only tokens not yet subscribed
         ArrayList<Long> newTokens = tokens.stream()
                 .filter(subscribedTokens::add) // add() returns false if already present
                 .peek(token -> latestTicks.computeIfAbsent(token, t -> new MyOHLC()))
                 .collect(Collectors.toCollection(ArrayList::new));
-        quoteTokens.addAll(tokens);
+        if(shouldConvertToLTP) {
+            quoteTokens.addAll(tokens);
+        }
         if (!newTokens.isEmpty()) {
             ticker.subscribe(newTokens);
             ticker.setMode(newTokens, KiteTicker.modeQuote);
@@ -195,16 +199,16 @@ public class TickerManager {
         return latestTicks.get(token).getLtp();
     }
 
+    public double getAvg(long token) {
+        return latestTicks.get(token).getAvg();
+    }
+
     public double getHighPrice(long token) {
         return latestTicks.get(token).getHigh();
     }
 
     public double getLowPrice(long token) {
         return latestTicks.get(token).getLow();
-    }
-
-    public double getOpenPrice(long token) {
-        return latestTicks.get(token).getOpen();
     }
 
     public double getClosePrice(long token) {
