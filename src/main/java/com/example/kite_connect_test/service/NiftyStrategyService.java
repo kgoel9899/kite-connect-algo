@@ -308,14 +308,14 @@ public class NiftyStrategyService implements TickListener {
         }
     }
 
-    @Scheduled(cron = "0 45 9 * * MON-FRI", zone = "Asia/Kolkata")
+    @Scheduled(cron = "0 55 9 * * MON-FRI", zone = "Asia/Kolkata")
     public void executeStrategy() {
         try {
             kiteConnect.getProfile();
             double spot = StrategyUtil.getSpotPrice("NSE:NIFTY BANK", kiteConnect); // or NSE:NIFTY 50
             int atmStrike = (int) (Math.round(spot / 100) * 100);
             TradeItem trade = new TradeItem();
-            trade.setTradeId(StrategyUtil.generateShortUuid());
+            trade.setTradeId("straddle BANKNIFTY");
             trade.setIntraday(true);
             trade.setReal(false);
             trade.setStopLossRupees(-1100.0); // max loss
@@ -354,18 +354,17 @@ public class NiftyStrategyService implements TickListener {
         }
     }
 
-    @Scheduled(cron = "1 46 9 * * MON-FRI", zone = "Asia/Kolkata")
     @Scheduled(cron = "1 * 10-15 * * MON-FRI", zone = "Asia/Kolkata")
     public void monitorStraddleExit() {
         List<TradeItem> trades = new ArrayList<>(activeTrades.values());
         for (TradeItem trade : trades) {
             if (trade.getStraddle()) {
-                int delta = 8;
+                int delta = 10;
                 double avgSum = 0, ltpSum = 0;
                 for (LegItem leg : trade.getLegs()) {
                     avgSum += tickerManager.getAvg(leg.getInsToken());
                     ltpSum += tickerManager.getLtp(leg.getInsToken());
-                    if(leg.getSymbol().contains("BANKNIFTY") || leg.getSymbol().contains("FINNIFTY")) delta = 8;
+                    if(leg.getSymbol().contains("BANKNIFTY") || leg.getSymbol().contains("FINNIFTY")) delta = 10;
                     else if(leg.getSymbol().contains("NIFTY")) delta = 4;
                     else if(leg.getSymbol().contains("SENSEX")) delta = 15;
                 }
