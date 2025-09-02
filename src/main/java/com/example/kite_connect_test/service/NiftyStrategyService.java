@@ -313,12 +313,16 @@ public class NiftyStrategyService implements TickListener {
         try {
             kiteConnect.getProfile();
             double spot = StrategyUtil.getSpotPrice("NSE:NIFTY BANK", kiteConnect); // or NSE:NIFTY 50
+            int lots = 1;
             int atmStrike = (int) (Math.round(spot / 100) * 100);
             TradeItem trade = new TradeItem();
             trade.setTradeId("straddle BANKNIFTY");
             trade.setIntraday(true);
-            trade.setReal(false);
-            trade.setStopLossRupees(-1100.0); // max loss
+            trade.setReal(true);
+            trade.setStopLossRupees(-900.0 * lots); // max loss
+            trade.setTakeProfitRupees(1000.0 * lots);
+            trade.setTrailProfitRupees(650.0 * lots);
+            trade.setTrailSlRupees(180.0 * lots);
             trade.setStraddle(true);
             List<LegItem> legs = new ArrayList<>();
             Instrument ce = getInstrument("BANKNIFTY", atmStrike, "CE", "Today"); // or NIFTY
@@ -331,7 +335,7 @@ public class NiftyStrategyService implements TickListener {
             ceLeg.setInsToken(cetoken);
             ceLeg.setSymbol(ce.tradingsymbol);
             ceLeg.setExchange("NFO");
-            ceLeg.setQty(35);
+            ceLeg.setQty(35 * lots);
             ceLeg.setBuysell("SELL");
             legs.add(ceLeg);
 
@@ -339,7 +343,7 @@ public class NiftyStrategyService implements TickListener {
             peLeg.setInsToken(petoken);
             peLeg.setSymbol(pe.tradingsymbol);
             peLeg.setExchange("NFO");
-            peLeg.setQty(35);
+            peLeg.setQty(35 * lots);
             peLeg.setBuysell("SELL");
             legs.add(peLeg);
 
@@ -359,7 +363,7 @@ public class NiftyStrategyService implements TickListener {
         List<TradeItem> trades = new ArrayList<>(activeTrades.values());
         for (TradeItem trade : trades) {
             if (trade.getStraddle()) {
-                int delta = 10;
+                int delta = 0;
                 double avgSum = 0, ltpSum = 0;
                 for (LegItem leg : trade.getLegs()) {
                     avgSum += tickerManager.getAvg(leg.getInsToken());
