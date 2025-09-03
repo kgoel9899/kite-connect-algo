@@ -76,9 +76,7 @@ public class StrategyUtil {
         }
         try {
             Margin margins = kiteConnect.getMargins("equity");
-            double available = Double.parseDouble(margins.available.cash) +
-                                    Double.parseDouble(margins.available.collateral) -
-                                    Double.parseDouble(margins.utilised.debits);
+            double available = Double.parseDouble(margins.net);
             CombinedMarginData combinedMarginData = kiteConnect.getCombinedMarginCalculation(params, true, false);
             double initial = combinedMarginData.initialMargin.total;
             double finalMargin = combinedMarginData.finalMargin.total;
