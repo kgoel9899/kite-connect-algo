@@ -21,6 +21,7 @@ public class EmaSuperTrendStrategy {
 
     private boolean crossedUp = false;
     private boolean crossedDown = false;
+    private boolean emaSellOnPaper = false;
     private int times = 0;
     private TradingSignal runningTrade = TradingSignal.NONE;
     private final Set<String> ongoingTrades = new HashSet<>();
@@ -255,7 +256,12 @@ public class EmaSuperTrendStrategy {
                 TradeItem trade = new TradeItem();
                 trade.setTradeId("emaCross " + operation + " " + StrategyUtil.generateShortUuid());
                 trade.setIntraday(true);
-                trade.setReal(false);
+                if(operation.equals("SELL") && !emaSellOnPaper) {
+                    trade.setReal(true);
+                } else {
+                    trade.setReal(false);
+                }
+                trade.setStraddle(false);
                 if(i == 0) {
                     trade.setStopLossRupees(-inst.lot_size * 15.0);
                     trade.setTrailProfitRupees(inst.lot_size * 15.0);
@@ -276,6 +282,10 @@ public class EmaSuperTrendStrategy {
             }
         }
         return ans;
+    }
+
+    public void setEmaSellOnPaper() {
+        emaSellOnPaper = true;
     }
 
     public void successfulTradesExecution() {

@@ -61,6 +61,7 @@ public class NiftyStrategyService implements TickListener {
     private final AtomicBoolean suppressSlCheck = new AtomicBoolean(false);
     private boolean numericalDataInitialized = false;
     private boolean emaCrossoverInitialized = false;
+    private boolean stopBnfStraddle = false;
 
     private static final Logger logger = LoggerFactory.getLogger(NiftyStrategyService.class);
 
@@ -311,6 +312,9 @@ public class NiftyStrategyService implements TickListener {
     @Scheduled(cron = "0 55 9 * * MON-FRI", zone = "Asia/Kolkata")
     public void executeStrategy() {
         try {
+            if(stopBnfStraddle) {
+                return;
+            }
             kiteConnect.getProfile();
             double spot = StrategyUtil.getSpotPrice("NSE:NIFTY BANK", kiteConnect); // or NSE:NIFTY 50
             int lots = 1;
@@ -319,11 +323,11 @@ public class NiftyStrategyService implements TickListener {
             trade.setTradeId("straddle BANKNIFTY");
             trade.setIntraday(true);
             trade.setReal(true);
-            trade.setStopLossRupees(-900.0 * lots); // max loss
-            trade.setTakeProfitRupees(1000.0 * lots);
-            trade.setTrailProfitRupees(650.0 * lots);
-            trade.setTrailSlRupees(180.0 * lots);
             trade.setStraddle(true);
+            trade.setStopLossRupees(-950.0 * lots); // max loss
+            trade.setTakeProfitRupees(1050.0 * lots);
+            trade.setTrailProfitRupees(700.0 * lots);
+            trade.setTrailSlRupees(180.0 * lots);
             List<LegItem> legs = new ArrayList<>();
             Instrument ce = getInstrument("BANKNIFTY", atmStrike, "CE", "Today"); // or NIFTY
             if(ce == null) throw new Exception();
@@ -382,6 +386,11 @@ public class NiftyStrategyService implements TickListener {
                 }
             }
         }
+    }
+
+    public void dontExecuteBnfStraddle() {
+        logger.info("Will not execute Bnf Straddle today.");
+        stopBnfStraddle = true;
     }
 
     // Sample scheduled exit: at 3:15PM on weekdays, square off all active intraday trades.
@@ -735,6 +744,11 @@ public class NiftyStrategyService implements TickListener {
         }
     }
 
+    public void emaSellTradeOnPaper() {
+        logger.info("Will trade EMA sell on paper today.");
+        emaSupertrendStrategy.setEmaSellOnPaper();
+    }
+
     @Override
     public void initEmaCrossoverData() {
         emaSupertrendStrategy.initialize(symbolToToken.get("NSE:NIFTY 50"), kiteConnect);
@@ -918,6 +932,7 @@ public class NiftyStrategyService implements TickListener {
                 trade.setTradeId("stock_" + inst.tradingsymbol + "_" + StrategyUtil.generateShortUuid());
                 trade.setIntraday(true);
                 trade.setReal(false);
+                trade.setStraddle(false);
                 trade.setStopLossRupees(-slAmt);
                 trade.setTrailProfitRupees(tpAmt);
                 trade.setTrailSlRupees(slAmt);
@@ -991,6 +1006,7 @@ public class NiftyStrategyService implements TickListener {
             trade.setTradeId("option_" + tradeInst.tradingsymbol + "_" + StrategyUtil.generateShortUuid());
             trade.setIntraday(true);
             trade.setReal(false);
+            trade.setStraddle(false);
             trade.setStopLossRupees(-tenPSl);
             trade.setTrailProfitRupees(twentyPTp);
             trade.setTrailSlRupees(tenPSl);
@@ -1042,6 +1058,7 @@ public class NiftyStrategyService implements TickListener {
                 trade.setTradeId("circuit_" + inst.tradingsymbol + "_" + StrategyUtil.generateShortUuid());
                 trade.setIntraday(true);
                 trade.setReal(false);
+                trade.setStraddle(false);
                 trade.setStopLossRupees(-slAmt);
                 trade.setTrailProfitRupees(tpAmt);
                 trade.setTrailSlRupees(trailSlAmt);

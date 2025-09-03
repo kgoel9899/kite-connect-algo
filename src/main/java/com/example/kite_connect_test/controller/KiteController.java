@@ -42,6 +42,18 @@ public class KiteController {
         response.sendRedirect("/index.html");
     }
 
+    @PostMapping("/stop-bnf-straddle")
+    public ResponseEntity<String> stopBnfStraddle() {
+        strategyService.dontExecuteBnfStraddle();
+        return ResponseEntity.ok("Stopped Bnf Straddle successfully.");
+    }
+
+    @PostMapping("/paper-ema-sell")
+    public ResponseEntity<String> paperEmaSell() {
+        strategyService.emaSellTradeOnPaper();
+        return ResponseEntity.ok("Will trade EMA sell on paper today.");
+    }
+
     @PostMapping("/execute")
     public ResponseEntity<String> executeCustomStrategy(@RequestBody ClientTradeDto request) {
         if(strategyService.executeCustomStrategy(request)) {

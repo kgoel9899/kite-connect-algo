@@ -179,6 +179,8 @@
         <button onclick="addLeg()">+ Add Leg</button>
         <button onclick="submitTrade(true)">Submit Real Trade</button>
         <button onclick="submitTrade(false)">Submit Paper Trade</button>
+        <button id="stopBnfStraddle" onclick="stopBnfStraddle()">Don't execute BNF straddle today</button>
+        <button id="paperEmaSell" onclick="paperEmaSell()">Don't execute EMA sell trade in real today</button>
 
     </div>
 </div>
@@ -381,6 +383,60 @@
         })
         .catch(error => {
           alert("Error submitting trade.");
+        });
+    }
+
+    function stopBnfStraddle() {
+      const btn = document.getElementById("stopBnfStraddle");
+      btn.disabled = true; // disable immediately
+
+      fetch('/api/strategy/stop-bnf-straddle', {
+        method: 'POST'
+      })
+        .then(res => {
+          if (!res.ok) {
+            return res.text().then(msg => {
+              alert("Failed to stop it: " + msg);
+              btn.disabled = false; // re-enable if failure
+            });
+          }
+          return res.text();
+        })
+        .then(msg => {
+          if (msg) {
+            alert("Stopped it: " + msg);
+          }
+        })
+        .catch(err => {
+          alert("Error: " + err);
+          btn.disabled = false; // re-enable if error
+        });
+    }
+
+    function paperEmaSell() {
+      const btn = document.getElementById("paperEmaSell");
+      btn.disabled = true; // disable immediately
+
+      fetch('/api/strategy/paper-ema-sell', {
+        method: 'POST'
+      })
+        .then(res => {
+          if (!res.ok) {
+            return res.text().then(msg => {
+              alert("Failed to set paper ema sell: " + msg);
+              btn.disabled = false; // re-enable if failure
+            });
+          }
+          return res.text();
+        })
+        .then(msg => {
+          if (msg) {
+            alert("Done: " + msg);
+          }
+        })
+        .catch(err => {
+          alert("Error: " + err);
+          btn.disabled = false; // re-enable if error
         });
     }
 
