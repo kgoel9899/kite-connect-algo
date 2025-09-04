@@ -315,7 +315,7 @@ public class NiftyStrategyService implements TickListener {
         return insts;
     }
 
-    @Scheduled(cron = "0 55 9 * * MON-FRI", zone = "Asia/Kolkata")
+    @Scheduled(cron = "0 45 9 * * MON-FRI", zone = "Asia/Kolkata")
     public void executeStrategy() {
         try {
             if(stopBnfStraddle) {

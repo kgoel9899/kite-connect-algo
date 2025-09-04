@@ -256,10 +256,13 @@ public class EmaSuperTrendStrategy {
                 TradeItem trade = new TradeItem();
                 trade.setTradeId("emaCross " + operation + " " + StrategyUtil.generateShortUuid());
                 trade.setIntraday(true);
-                if(operation.equals("SELL") && !emaSellOnPaper) {
-                    trade.setReal(true);
-                } else {
-                    trade.setReal(false);
+                if(operation.equals("SELL")) {
+                    trade.setStopLossRupees(-5500.0); // just in-case of hugeeeee vertical moves, keeping max loss defined
+                    if(!emaSellOnPaper) {
+                        trade.setReal(true);
+                    } else {
+                        trade.setReal(false);
+                    }
                 }
                 trade.setStraddle(false);
                 if(i == 0) {
