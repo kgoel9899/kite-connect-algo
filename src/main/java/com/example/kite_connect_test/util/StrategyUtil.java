@@ -75,10 +75,10 @@ public class StrategyUtil {
             params.add(param);
         }
         try {
+            sleepForNms(50);
             Margin margins = kiteConnect.getMargins("equity");
             double available = Double.parseDouble(margins.net);
             CombinedMarginData combinedMarginData = kiteConnect.getCombinedMarginCalculation(params, true, false);
-            sleepForNms(50);
             double initial = combinedMarginData.initialMargin.total;
             double finalMargin = combinedMarginData.finalMargin.total;
             logger.info("Order ID: {} -> Available margin: {}. Requested margins: {}, {}", tradeItem.getTradeId(), available, initial, finalMargin);

@@ -403,6 +403,24 @@ public class NiftyStrategyService implements TickListener {
                 logger.error("Failed to square off trade {}", trade.getTradeId());
             }
         }
+        try {
+            List<Order> orders = kiteConnect.getOrders();
+            for (Order order : orders) {
+                // Only cancel orders that are OPEN / PENDING
+                if (order.status.equals("OPEN") ||
+                        order.status.equals("TRIGGER PENDING") ||
+                        order.status.equals("AMO REQ RECEIVED")) {
+                    try {
+                        kiteConnect.cancelOrder(order.orderId, order.orderVariety);
+                        logger.info("Cancelled order: {}", order.orderId);
+                    } catch (KiteException | IOException e) {
+                        logger.error("Failed to cancel open order: {} -> {}", order.orderId, e.getStackTrace());
+                    }
+                }
+            }
+        } catch (KiteException | IOException e) {
+            logger.error("Error fetching all the orders: {}", e.getStackTrace());
+        }
     }
 
     private double getInstLTP(long token) {
