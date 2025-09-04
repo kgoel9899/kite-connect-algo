@@ -6,7 +6,6 @@ import org.springframework.stereotype.Component;
 
 @Component
 public class TradeWebSocketPublisher {
-
     private final SimpMessagingTemplate messagingTemplate;
 
     public TradeWebSocketPublisher(SimpMessagingTemplate messagingTemplate) {

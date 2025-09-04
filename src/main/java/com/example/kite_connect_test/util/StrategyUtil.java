@@ -78,6 +78,7 @@ public class StrategyUtil {
             Margin margins = kiteConnect.getMargins("equity");
             double available = Double.parseDouble(margins.net);
             CombinedMarginData combinedMarginData = kiteConnect.getCombinedMarginCalculation(params, true, false);
+            sleepForNms(50);
             double initial = combinedMarginData.initialMargin.total;
             double finalMargin = combinedMarginData.finalMargin.total;
             logger.info("Order ID: {} -> Available margin: {}. Requested margins: {}, {}", tradeItem.getTradeId(), available, initial, finalMargin);
@@ -102,11 +103,7 @@ public class StrategyUtil {
     public static Map<String, Quote> getQuote(String[] instrumentKeys, KiteConnect kiteConnect) throws RuntimeException {
         try {
             Map<String, Quote> quotes = kiteConnect.getQuote(instrumentKeys);
-            try {
-                Thread.sleep(50);
-            } catch (Exception e) {
-                // ignore
-            }
+            sleepForNms(50);
             return quotes;
         } catch (IOException | KiteException e) {
             logger.error("Quote not available for some tokens, possibly API limit hit");
@@ -168,12 +165,15 @@ public class StrategyUtil {
                 tfCandle,
                 false, true
         );
+        sleepForNms(50);
+        return data;
+    }
+    public static void sleepForNms(long mili) {
         try {
-            Thread.sleep(50);
+            Thread.sleep(mili);
         } catch (Exception e) {
             // ignore
         }
-        return data;
     }
 
     private static byte[] asByteArray(UUID uuid) {

@@ -288,6 +288,10 @@ public class EmaSuperTrendStrategy {
         emaSellOnPaper = true;
     }
 
+    public boolean getEmaSellOnPaper() {
+        return emaSellOnPaper;
+    }
+
     public void successfulTradesExecution() {
         times++;
     }

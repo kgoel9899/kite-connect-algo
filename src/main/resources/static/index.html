@@ -179,8 +179,8 @@
         <button onclick="addLeg()">+ Add Leg</button>
         <button onclick="submitTrade(true)">Submit Real Trade</button>
         <button onclick="submitTrade(false)">Submit Paper Trade</button>
-        <button id="stopBnfStraddle" onclick="stopBnfStraddle()">Don't execute BNF straddle today</button>
-        <button id="paperEmaSell" onclick="paperEmaSell()">Don't execute EMA sell trade in real today</button>
+        <button id="stopBnfStraddle" class="btn-requires-auth" disabled onclick="stopBnfStraddle()">Don't execute BNF straddle today</button>
+        <button id="paperEmaSell" class="btn-requires-auth" disabled onclick="paperEmaSell()">Don't execute EMA sell trade in real today</button>
 
     </div>
 </div>
@@ -466,7 +466,18 @@
           const status = JSON.parse(message.body);
           if (status.authenticated) {
             document.getElementById('authStatus').textContent = 'Authenticated via WebSocket!';
+            document.querySelectorAll(".btn-requires-auth").forEach(btn => btn.disabled = false);
             updateData();
+          }
+        });
+
+        stompClient.subscribe(`/topic/btn-status`, (message) => {
+          const status = JSON.parse(message.body);
+          if (status.stopBnfStraddle) {
+            document.getElementById("stopBnfStraddle").disabled = true;
+          }
+          if (status.paperEmaSell) {
+            document.getElementById("paperEmaSell").disabled = true;
           }
         });
 

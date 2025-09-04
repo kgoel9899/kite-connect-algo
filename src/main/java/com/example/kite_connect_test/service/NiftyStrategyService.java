@@ -136,12 +136,7 @@ public class NiftyStrategyService implements TickListener {
                     logger.error("All retries failed to add all instruments. {}", e.getStackTrace());
                     allFnoInstruments.clear();
                 } else {
-                    try {
-                        Thread.sleep(delayMs);
-                    } catch (InterruptedException ie) {
-                        Thread.currentThread().interrupt();
-                        return;
-                    }
+                    StrategyUtil.sleepForNms(delayMs);
                 }
             }
         }
@@ -209,14 +204,14 @@ public class NiftyStrategyService implements TickListener {
         Order response = kiteConnect.placeOrder(legOrder, Constants.VARIETY_REGULAR);
         boolean placed = false;
         logger.info("Sleeping for 50ms before checking the order history");
-        Thread.sleep(50);
+        StrategyUtil.sleepForNms(50);
         for (int rep = 0; rep < (isExiting ? 500 : 10); rep++) { // if exiting, try for 100 seconds otherwise 2 seconds
             List<Order> history;
             try {
                 history = kiteConnect.getOrderHistory(response.orderId);
             } catch(KiteException e) {
                 logger.warn("Some exception thrown while calling getOrderHistory, retrying after a delay of 50ms.");
-                Thread.sleep(50);
+                StrategyUtil.sleepForNms(50);
                 continue;
             }
             Order last = history.get(history.size() - 1);
@@ -230,7 +225,7 @@ public class NiftyStrategyService implements TickListener {
                 logger.error("Leg {} of trade {} rejected", leg.getSymbol(), tradeItem.getTradeId());
                 throw new Exception();
             }
-            Thread.sleep(200); // wait 0.2 sec before retry
+            StrategyUtil.sleepForNms(200); // wait 0.2 sec before retry
         }
         if (!placed) {
             logger.error("Leg {} of trade {} could not be placed and timed out", leg.getSymbol(), tradeItem.getTradeId());
@@ -325,7 +320,7 @@ public class NiftyStrategyService implements TickListener {
             trade.setReal(true);
             trade.setStraddle(true);
             trade.setStopLossRupees(-950.0 * lots); // max loss
-            trade.setTakeProfitRupees(1050.0 * lots);
+            trade.setTakeProfitRupees(1000.0 * lots);
             trade.setTrailProfitRupees(700.0 * lots);
             trade.setTrailSlRupees(180.0 * lots);
             List<LegItem> legs = new ArrayList<>();
@@ -393,6 +388,10 @@ public class NiftyStrategyService implements TickListener {
         stopBnfStraddle = true;
     }
 
+    public boolean isBnfStraddleStopped() {
+        return stopBnfStraddle;
+    }
+
     // Sample scheduled exit: at 3:15PM on weekdays, square off all active intraday trades.
     @Scheduled(cron = "0 15 15 * * MON-FRI", zone = "Asia/Kolkata")
     public void squareOff() {
@@ -411,11 +410,7 @@ public class NiftyStrategyService implements TickListener {
         for (int i = 0; i < 10; i++) { // Retry for ~1000ms max
             double ltp = tickerManager.getLtp(token);
             if (ltp > 0) return ltp;
-            try {
-                Thread.sleep(100); // Wait for tick
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-            }
+            StrategyUtil.sleepForNms(100); // Wait for tick
         }
         String instrumentKey = tokenToSymbol.get(token);
         return StrategyUtil.getLTP(new String[]{instrumentKey}, kiteConnect).get(instrumentKey).lastPrice;
@@ -727,7 +722,7 @@ public class NiftyStrategyService implements TickListener {
                     curr.clear();
                     keyToInst.clear();
                     if (i == allStocks.size()) break;
-                    Thread.sleep(500);
+                    StrategyUtil.sleepForNms(500);
                 }
                 Instrument inst = allStocks.get(i);
                 if (!fnoStocks.contains(inst.tradingsymbol)) continue;
@@ -747,6 +742,10 @@ public class NiftyStrategyService implements TickListener {
     public void emaSellTradeOnPaper() {
         logger.info("Will trade EMA sell on paper today.");
         emaSupertrendStrategy.setEmaSellOnPaper();
+    }
+
+    public boolean isEmaSellOnPaper() {
+        return emaSupertrendStrategy.getEmaSellOnPaper();
     }
 
     @Override
@@ -974,11 +973,7 @@ public class NiftyStrategyService implements TickListener {
                     break;
                 } catch (Exception e) {
                     logger.error("Probably all quotes during numerical strategy execution could not be fetched, retry number {}", i + 1);
-                    try {
-                        Thread.sleep(1000);
-                    } catch (Exception e1) {
-                        // ignore
-                    }
+                    StrategyUtil.sleepForNms(1000);
                     if(i == 4) {
                         logger.error("All quotes during numerical strategy execution could not be fetched, DEBUGGGGGGGGGGG WHYYYY");
                     }
@@ -1108,11 +1103,7 @@ public class NiftyStrategyService implements TickListener {
                     quotes = StrategyUtil.getQuote(keys, kiteConnect);
                 } catch (Exception e) {
                     logger.error("Probably all quotes could not be fetched during circuit strategy execution, retry number {}", i + 1);
-                    try {
-                        Thread.sleep(1000);
-                    } catch (Exception e1) {
-                        // ignore
-                    }
+                    StrategyUtil.sleepForNms(1000);
                     if(i == 4) {
                         logger.error("All quotes during circuit strategy execution could not be fetched, DEBUGGGGGGGGGGG WHYYYY");
                         return;

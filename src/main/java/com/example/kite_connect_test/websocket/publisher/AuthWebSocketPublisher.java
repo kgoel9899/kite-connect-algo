@@ -17,5 +17,4 @@ public class AuthWebSocketPublisher {
         status.put("authenticated", authenticated);
         messagingTemplate.convertAndSend("/topic/auth-status", status);
     }
-
 }

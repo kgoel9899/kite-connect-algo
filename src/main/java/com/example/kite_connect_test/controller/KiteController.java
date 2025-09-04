@@ -4,6 +4,7 @@ import com.example.kite_connect_test.websocket.publisher.AuthWebSocketPublisher;
 import com.example.kite_connect_test.service.NiftyStrategyService;
 import com.example.kite_connect_test.dto.ClientTradeDto;
 import com.example.kite_connect_test.dto.ServerTradeDto;
+import com.example.kite_connect_test.websocket.publisher.ButtonStatusWebSocketPublisher;
 import com.zerodhatech.kiteconnect.KiteConnect;
 import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -26,6 +27,8 @@ public class KiteController {
     private KiteConnect kiteConnect;
     @Autowired
     private AuthWebSocketPublisher authWebSocketPublisher;
+    @Autowired
+    private ButtonStatusWebSocketPublisher buttonStatusWebSocketPublisher;
 
     private boolean authenticated = false;
 
@@ -90,6 +93,7 @@ public class KiteController {
     @MessageMapping("/client-ready")
     public void clientReady() {
         authWebSocketPublisher.notifyAuthStatus(authenticated);
+        buttonStatusWebSocketPublisher.notifyButtonStatus(strategyService.isBnfStraddleStopped(), strategyService.isEmaSellOnPaper());
     }
 
     @GetMapping("/trades")
