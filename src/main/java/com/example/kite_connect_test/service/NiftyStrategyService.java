@@ -304,7 +304,18 @@ public class NiftyStrategyService implements TickListener {
         }
     }
 
-    @Scheduled(cron = "0 55 9 * * MON-FRI", zone = "Asia/Kolkata")
+    private List<Instrument> getInstsForDeterminingAtm(String underlying, double spot, int strikeDiff, String optionType) throws Exception {
+        int atmStrike = (int) (Math.round(spot / strikeDiff) * strikeDiff);
+        List<Instrument> insts = new ArrayList<>();
+        for(int i=atmStrike-10*strikeDiff;i<=atmStrike+10*strikeDiff;i+=strikeDiff) {
+            Instrument inst = getInstrument(underlying, i, optionType, "Today"); // or NIFTY
+            if(inst == null) throw new Exception();
+            insts.add(inst);
+        }
+        return insts;
+    }
+
+    @Scheduled(cron = "0 3 1 * * MON-FRI", zone = "Asia/Kolkata")
     public void executeStrategy() {
         try {
             if(stopBnfStraddle) {
@@ -313,22 +324,34 @@ public class NiftyStrategyService implements TickListener {
             kiteConnect.getProfile();
             double spot = StrategyUtil.getSpotPrice("NSE:NIFTY BANK", kiteConnect); // or NSE:NIFTY 50
             int lots = 1;
-            int atmStrike = (int) (Math.round(spot / 100) * 100);
+            List<Instrument> ceInsts = getInstsForDeterminingAtm("BANKNIFTY", spot, 100, "CE"); // or NIFTY
+            ArrayList<Long> ceToks = new ArrayList<>();
+            for(Instrument inst : ceInsts) {
+                ceToks.add(inst.instrument_token);
+            }
+            List<Instrument> peInsts = getInstsForDeterminingAtm("BANKNIFTY", spot, 100, "PE"); // or NIFTY
+            ArrayList<Long> peToks = new ArrayList<>();
+            for(Instrument inst : peInsts) {
+                peToks.add(inst.instrument_token);
+            }
+            int atmIndex = StrategyUtil.getAtmStrikeIndex(ceToks, peToks, tickerManager);
+            if(atmIndex < 0 || atmIndex > ceInsts.size()) {
+                logger.warn("Couldn't find proper atm strike to sell straddle.");
+                throw new Exception();
+            }
             TradeItem trade = new TradeItem();
             trade.setTradeId("straddle BANKNIFTY");
             trade.setIntraday(true);
-            trade.setReal(true);
+            trade.setReal(false);
             trade.setStraddle(true);
             trade.setStopLossRupees(-950.0 * lots); // max loss
             trade.setTakeProfitRupees(1000.0 * lots);
             trade.setTrailProfitRupees(700.0 * lots);
-            trade.setTrailSlRupees(180.0 * lots);
+            trade.setTrailSlRupees(0.0);
             List<LegItem> legs = new ArrayList<>();
-            Instrument ce = getInstrument("BANKNIFTY", atmStrike, "CE", "Today"); // or NIFTY
-            if(ce == null) throw new Exception();
+            Instrument ce = ceInsts.get(atmIndex);
             long cetoken = ce.instrument_token;
-            Instrument pe = getInstrument("BANKNIFTY", atmStrike, "PE", "Today"); // or NIFTY
-            if(pe == null) throw new Exception();
+            Instrument pe = peInsts.get(atmIndex);
             long petoken = pe.instrument_token;
             LegItem ceLeg = new LegItem();
             ceLeg.setInsToken(cetoken);

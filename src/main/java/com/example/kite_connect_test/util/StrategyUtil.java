@@ -2,6 +2,7 @@ package com.example.kite_connect_test.util;
 
 import com.example.kite_connect_test.model.LegItem;
 import com.example.kite_connect_test.model.TradeItem;
+import com.example.kite_connect_test.ticker.TickerManager;
 import com.zerodhatech.kiteconnect.KiteConnect;
 import com.zerodhatech.kiteconnect.kitehttp.exceptions.KiteException;
 import com.zerodhatech.kiteconnect.utils.Constants;
@@ -167,6 +168,23 @@ public class StrategyUtil {
         );
         sleepForNms(50);
         return data;
+    }
+    public static int getAtmStrikeIndex(ArrayList<Long> ceToks, ArrayList<Long> peToks, TickerManager tickerManager) {
+        tickerManager.subscribeToken(ceToks);
+        tickerManager.subscribeToken(peToks);
+        sleepForNms(10000); // 10 seconds
+        tickerManager.unsubscribeToken(ceToks);
+        tickerManager.unsubscribeToken(peToks);
+        int index = -1;
+        double diff = Double.MAX_VALUE;
+        for(int i=0;i<ceToks.size();i++) {
+            double currDiff = Math.abs(tickerManager.getLtp(ceToks.get(i)) - tickerManager.getLtp(peToks.get(i)));
+            if(currDiff < diff) {
+                index = i;
+                diff = currDiff;
+            }
+        }
+        return index;
     }
     public static void sleepForNms(long mili) {
         try {
