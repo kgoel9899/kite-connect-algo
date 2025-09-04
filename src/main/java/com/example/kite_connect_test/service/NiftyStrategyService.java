@@ -315,7 +315,7 @@ public class NiftyStrategyService implements TickListener {
         return insts;
     }
 
-    @Scheduled(cron = "0 3 1 * * MON-FRI", zone = "Asia/Kolkata")
+    @Scheduled(cron = "0 55 9 * * MON-FRI", zone = "Asia/Kolkata")
     public void executeStrategy() {
         try {
             if(stopBnfStraddle) {
@@ -342,7 +342,7 @@ public class NiftyStrategyService implements TickListener {
             TradeItem trade = new TradeItem();
             trade.setTradeId("straddle BANKNIFTY");
             trade.setIntraday(true);
-            trade.setReal(false);
+            trade.setReal(true);
             trade.setStraddle(true);
             trade.setStopLossRupees(-950.0 * lots); // max loss
             trade.setTakeProfitRupees(1000.0 * lots);
