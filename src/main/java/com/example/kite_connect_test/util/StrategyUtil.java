@@ -66,9 +66,8 @@ public class StrategyUtil {
         params.price = slTrigger;
         params.quantity = leg.getQty();
         params.validity = Constants.VALIDITY_DAY;
-        Order response;
         try {
-            response = kiteConnect.placeOrder(params, Constants.VARIETY_REGULAR);
+            Order response = kiteConnect.placeOrder(params, Constants.VARIETY_REGULAR);
             return response.orderId;
         } catch (Exception | KiteException e) {
             logger.error("Could not place SL order for the leg {}. {}", leg.getSymbol(), e.getStackTrace());
