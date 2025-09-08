@@ -44,12 +44,12 @@ public class NiftyStrategyService implements TickListener {
     private final TickerManager tickerManager;
     private final EmaSuperTrendStrategy emaSupertrendStrategy;
     private final Map<String, TradeItem> activeTrades = new ConcurrentHashMap<>();
+    private final Map<String, String> tradeIdToSlOrderIdMap = new ConcurrentHashMap<>();
     private final Set<TradeItem> pendingOrders = new HashSet<>();
     private final Map<Long, String> tokenToSymbol = new HashMap<>();
     private final Map<String, Long> symbolToToken = new HashMap<>();
     private final Set<Instrument> allFnoInstruments = new HashSet<>();
     private final Set<Instrument> allStocksInstruments = new HashSet<>();
-    private final Set<String> fnoStocks = new HashSet<>();
     private final Set<Instrument> fnoStocksInsts = new HashSet<>();
     private final Map<String, List<Instrument>> nameToOptions = new HashMap<>();
     private final Map<String, Instrument> stockToCircuitOption = new HashMap<>();
@@ -62,6 +62,34 @@ public class NiftyStrategyService implements TickListener {
     private boolean numericalDataInitialized = false;
     private boolean emaCrossoverInitialized = false;
     private boolean stopBnfStraddle = false;
+
+    Set<String> liquidFnoStocksSet = new HashSet<>(Arrays.asList(
+            "ADANIENSOL", "ADANIENT", "ADANIGREEN", "ADANIPORTS",
+            "ABCAPITAL", "ANGELONE", "APOLLOHOSP", "BSE",
+            "BAJAJ-AUTO", "BAJFINANCE", "BAJFINSERV", "BHARATFORGE",
+            "BRITANNIA", "CDSL", "CGPOWER", "CHOLAFIN",
+            "CIPLA", "COFORGE", "CAMS", "CONCOR",
+            "CUMMINSIND", "CYIENT", "DLF", "DIVISLAB",
+            "DIXON", "DRREDDY", "EICHERMOT", "ETERNAL",
+            "EXIDEIND", "GLENMARK", "GODREJPROP", "GRASIM",
+            "HCLTECH", "HDFCAMC", "HDFCLIFE", "HAVELLS",
+            "HEROMOTOCO", "HINDALCO", "HAL", "INDHOTEL",
+            "INDUSTOWER", "INDUSINDBK", "INFY", "INDIGO",
+            "JSWENERGY", "JSWSTEEL", "JINDALSTEL", "JIOFIN",
+            "KPITTECH", "KALYANKJIL", "KAYNES", "LTF",
+            "LTIM", "LT", "LAURUSLABS", "LUPIN",
+            "MCX", "M&M", "MANAPPURAM", "MARUTI",
+            "MAZAGON", "MOTHERSON", "MPHASIS", "MUTHOOTFIN",
+            "NATIONALUM", "NESTLEIND", "NYKAA", "PAYTM",
+            "POLICYBZR", "PGEL", "PNBHOUSING", "PERSISTENT",
+            "POLYCAB", "PFC", "POWERGRID", "RBLBANK", "RVNL",
+            "RELIANCE", "SBILIFE", "SRF", "SHRIRAMFIN",
+            "SIEMENS", "SONACOMS", "SUNPHARMA", "TVSMOTOR",
+            "TATACHEM", "TCS", "TATACONSUM", "TATAELXSI",
+            "TATAMOTORS", "TATAPOWER", "TECHM", "TITAGARH",
+            "TITAN", "TRENT", "UNOMINDA", "UPL",
+            "ULTRACEMCO", "VBL", "VOLTAS", "WIPRO"
+    ));
 
     private static final Logger logger = LoggerFactory.getLogger(NiftyStrategyService.class);
 
@@ -98,8 +126,6 @@ public class NiftyStrategyService implements TickListener {
                     }
                     tokenToSymbol.put(inst.getInstrument_token(), StrategyUtil.getInstrumentKey(inst));
                     symbolToToken.put(StrategyUtil.getInstrumentKey(inst), inst.instrument_token);
-                    if(inst.name.contains("NIFTY") || inst.name.contains("SENSEX") || inst.name.contains("BANKEX")) continue;
-                    fnoStocks.add(inst.name);
                 }
                 for (Map.Entry<String, List<Instrument>> entry : nameToOptions.entrySet()) {
                     List<Instrument> sorted = entry.getValue().stream()
@@ -126,6 +152,9 @@ public class NiftyStrategyService implements TickListener {
                 allStocksInstruments.addAll(nseStocks);
                 allStocksInstruments.addAll(bseStocks);
                 for(Instrument inst : allStocksInstruments) {
+                    if(liquidFnoStocksSet.contains(inst.tradingsymbol) && "NSE".equals(inst.exchange)) {
+                        fnoStocksInsts.add(inst);
+                    }
                     tokenToSymbol.put(inst.getInstrument_token(), StrategyUtil.getInstrumentKey(inst));
                     symbolToToken.put(StrategyUtil.getInstrumentKey(inst), inst.instrument_token);
                 }
@@ -200,7 +229,7 @@ public class NiftyStrategyService implements TickListener {
         }
         if(isExiting) logger.info("Trying to exit leg {} of trade {}", leg.getSymbol(), tradeItem.getTradeId());
         else logger.info("Trying to enter leg {} of trade {}", leg.getSymbol(), tradeItem.getTradeId());
-        OrderParams legOrder = StrategyUtil.mapLegToOrderParams(leg, tradeItem.getIntraday(), isExiting);
+        OrderParams legOrder = StrategyUtil.mapLegToEntryOrderParams(leg, tradeItem.getIntraday(), isExiting);
         Order response = kiteConnect.placeOrder(legOrder, Constants.VARIETY_REGULAR);
         boolean placed = false;
         logger.info("Sleeping for 50ms before checking the order history");
@@ -430,9 +459,7 @@ public class NiftyStrategyService implements TickListener {
             List<Order> orders = kiteConnect.getOrders();
             for (Order order : orders) {
                 // Only cancel orders that are OPEN / PENDING
-                if (order.status.equals("OPEN") ||
-                        order.status.equals("TRIGGER PENDING") ||
-                        order.status.equals("AMO REQ RECEIVED")) {
+                if (StrategyUtil.isOrderOpen(order.status)) {
                     try {
                         kiteConnect.cancelOrder(order.orderId, order.orderVariety);
                         logger.info("Cancelled order: {}", order.orderId);
@@ -507,11 +534,32 @@ public class NiftyStrategyService implements TickListener {
         return exitTrade(trade);
     }
 
+    private void cancelOpenOrders(TradeItem trade) {
+        String tradeId = trade.getTradeId();
+        try {
+            if(!tradeIdToSlOrderIdMap.containsKey(tradeId)) {
+                return;
+            }
+            String slOrderId = tradeIdToSlOrderIdMap.get(tradeId);
+            List<Order> history = kiteConnect.getOrderHistory(slOrderId);
+            StrategyUtil.sleepForNms(50);
+            Order last = history.get(history.size() - 1);
+            if(StrategyUtil.isOrderOpen(last.status)) {
+                logger.info("SL order for the trade {} is still pending/open, cancelling...", tradeId);
+                kiteConnect.cancelOrder(last.orderId, last.orderVariety);
+                StrategyUtil.sleepForNms(100);
+            }
+        } catch (Exception | KiteException e) {
+            logger.error("Error cancelling the SL order for trade {}", tradeId);
+        }
+    }
+
     private boolean exitTrade(TradeItem trade) {
         if(trade.getExitTimestamp() != null) {
             logger.info("Trade {} already exited, skipping", trade.getTradeId());
             return false;
         }
+        cancelOpenOrders(trade);
         List<LegItem> tradeLegs = trade.getLegs();
         for (int i=0;i<tradeLegs.size();i++) {
             // first exit sold legs to avoid any margin problems
@@ -705,78 +753,59 @@ public class NiftyStrategyService implements TickListener {
 
     @Override
     public void onOrderUpdate(Order order) {
-        if("COMPLETE".equalsIgnoreCase(order.status) && !"algoOrder".equalsIgnoreCase(order.tag)) {
+        if("algoOrder".equalsIgnoreCase(order.tag)) return;
+        Set<String> slOrderIds = new HashSet<>(tradeIdToSlOrderIdMap.values());
+        if("COMPLETE".equalsIgnoreCase(order.status)) {
             logger.info("Manual order placed on Kite, suppressing automatic SL checks");
             suppressSlCheck.set(true);
             // only for orders placed manually on kite app
+            boolean isSlOrder = slOrderIds.contains(order.orderId);
+            if(isSlOrder) logger.info("Kite order id: {} is an SL order", order.orderId);
             List<TradeItem> trades = new ArrayList<>(activeTrades.values());
             for(TradeItem trade : trades) {
                 if(!trade.getReal()) continue;
                 if(trade.getExitTimestamp() != null) continue;
-                boolean done = false;
-                for(LegItem leg : trade.getLegs()) {
-                    if(leg.getExitPrice() != null) continue;
-                    if(order.tradingSymbol.equalsIgnoreCase(leg.getSymbol())) {
-                        if((order.transactionType.equals("BUY") && leg.getBuysell().equals("SELL")) ||
-                                (order.transactionType.equals("SELL") && leg.getBuysell().equals("BUY"))) {
-                            // this was the exit of the leg, just update the db
-                            logger.info("Leg {} of trade {} manually exited on the Kite app, updating the DB.", leg.getSymbol(), trade.getTradeId());
-                            leg.setExitPrice(Double.valueOf(order.averagePrice));
-                            updateTradeAfterLegExited(trade, leg);
-                            done = true;
-                            break;
-                        }
-                    }
-                }
-                if(done) break;
-            }
-            suppressSlCheck.set(false);
-            logger.info("Manual order placed on Kite completed, turning on automatic SL checks again");
-        }
-    }
-
-    public void updateFnoStocksList() {
-        if(!fnoStocksInsts.isEmpty()) return;
-        List<Instrument> allStocks = new ArrayList<>(allStocksInstruments);
-        List<Instrument> curr = new ArrayList<>();
-        Set<String> seenNames = new HashSet<>();
-        Map<String, Instrument> keyToInst = new HashMap<>();
-        try {
-            for (int i = 0; i <= allStocks.size(); i++) {
-                if (curr.size() == 500 || i == allStocks.size()) {
-                    String[] keys = new String[curr.size()];
-                    for (int j = 0; j < curr.size(); j++) {
-                        String currKey = StrategyUtil.getInstrumentKey(curr.get(j));
-                        keyToInst.put(currKey, curr.get(j));
-                        keys[j] = currKey;
-                    }
-                    Map<String, LTPQuote> ltps = StrategyUtil.getLTP(keys, kiteConnect);
-                    for (String ltpKey : ltps.keySet()) {
-                        if (ltps.get(ltpKey).lastPrice >= 500) {
-                            Instrument inst = keyToInst.get(ltpKey);
-                            if(!seenNames.contains(inst.tradingsymbol)) {
-                                fnoStocksInsts.add(inst);
-                                seenNames.add(inst.tradingsymbol);
+                String tradeId = trade.getTradeId();
+                if(!isSlOrder ||
+                        (tradeIdToSlOrderIdMap.containsKey(tradeId) &&
+                                tradeIdToSlOrderIdMap.get(tradeId).equals(order.orderId))) {
+                    boolean done = false;
+                    for (LegItem leg : trade.getLegs()) {
+                        if (leg.getExitPrice() != null) continue;
+                        if (order.tradingSymbol.equalsIgnoreCase(leg.getSymbol())) {
+                            if ((order.transactionType.equals("BUY") && leg.getBuysell().equals("SELL")) ||
+                                    (order.transactionType.equals("SELL") && leg.getBuysell().equals("BUY"))) {
+                                // this was the exit of the leg, just update the db
+                                logger.info("Leg {} of trade {} manually exited on the Kite app, updating the DB.", leg.getSymbol(), trade.getTradeId());
+                                leg.setExitPrice(Double.valueOf(order.averagePrice));
+                                updateTradeAfterLegExited(trade, leg);
+                                done = true;
+                                break;
                             }
                         }
                     }
-                    curr.clear();
-                    keyToInst.clear();
-                    if (i == allStocks.size()) break;
-                    StrategyUtil.sleepForNms(500);
+                    if (done) {
+                        if(isSlOrder) {
+                            logger.info("SL order id {} executed. No more open SL orders for the trade {} now.", order.orderId, tradeId);
+                            tradeIdToSlOrderIdMap.remove(tradeId);
+                        }
+                        break;
+                    }
                 }
-                Instrument inst = allStocks.get(i);
-                if (!fnoStocks.contains(inst.tradingsymbol)) continue;
-                if(inst.exchange.equals("BSE")) {
-                    continue;
-                }
-                curr.add(inst);
             }
-            logger.info("Successfully fetched fno stocks");
-            allStocksInstruments.clear();
-        } catch (Exception e) {
-            logger.error("Error making fno stocks list {}", e.getStackTrace());
-            fnoStocksInsts.clear();
+            suppressSlCheck.set(false);
+            logger.info("Manual order placed on Kite completed, turning on automatic SL checks again");
+        } else if("CANCELLED".equalsIgnoreCase(order.status)) {
+            String orderId = order.orderId;
+            if(slOrderIds.contains(orderId)) {
+                for (Map.Entry<String, String> entry : tradeIdToSlOrderIdMap.entrySet()) {
+                    if (entry.getValue().equals(orderId)) {
+                        logger.info("SL order id {} which was for the trade {} is now cancelled.", orderId, entry.getKey());
+                        tradeIdToSlOrderIdMap.remove(entry.getKey());
+                        break;
+                    }
+                }
+            }
         }
     }
 
@@ -813,52 +842,52 @@ public class NiftyStrategyService implements TickListener {
             emaSupertrendStrategy.addNewCandle(hist.dataArrayList.get(0));
             TradingSignal emaCross = emaSupertrendStrategy.emaCrossover();
             boolean isGreen = emaSupertrendStrategy.isSuperTrendGreen();
-            List<TradeItem> newTrades = new ArrayList<>();
+            TradeItem newTrade = null;
             if(allowNewEntries) { // only allow before 14:31
                 if (emaCross.equals(TradingSignal.BUY) && isGreen) {
-                    if (emaSupertrendStrategy.ongoingTradesType().equals(TradingSignal.SELL)) {
-                        logger.info("Previously a SELL trade was placed, but now an upward crossover has been made. Exiting all the previous trades.");
-                        exitAllTrades(emaSupertrendStrategy.getAllTradeIds());
-                        emaSupertrendStrategy.clearRunningTrades();
+                    if (emaSupertrendStrategy.ongoingTradeType().equals(TradingSignal.SELL)) {
+                        logger.info("Previously a SELL trade was placed, but now an upward crossover has been made. Exiting the previous trade.");
+                        exitTrade(emaSupertrendStrategy.getTradeId());
+                        emaSupertrendStrategy.clearRunningTrade();
                     }
-                    newTrades = emaSupertrendStrategy.getEmaCrossTrades(emaCross, niftyKey, nameToOptions.get(StrategyUtil.removeExchange(niftyKey)), kiteConnect);
+                    newTrade = emaSupertrendStrategy.getEmaCrossTrade(emaCross, niftyKey, nameToOptions.get(StrategyUtil.removeExchange(niftyKey)), kiteConnect);
                 } else if (emaCross.equals(TradingSignal.SELL) && !isGreen) {
-                    if (emaSupertrendStrategy.ongoingTradesType().equals(TradingSignal.BUY)) {
-                        logger.info("Previously a BUY trade was placed, but now a downward crossover has been made. Exiting all the previous trades.");
-                        exitAllTrades(emaSupertrendStrategy.getAllTradeIds());
-                        emaSupertrendStrategy.clearRunningTrades();
+                    if (emaSupertrendStrategy.ongoingTradeType().equals(TradingSignal.BUY)) {
+                        logger.info("Previously a BUY trade was placed, but now a downward crossover has been made. Exiting the previous trade.");
+                        exitTrade(emaSupertrendStrategy.getTradeId());
+                        emaSupertrendStrategy.clearRunningTrade();
                     }
-                    newTrades = emaSupertrendStrategy.getEmaCrossTrades(emaCross, niftyKey, nameToOptions.get(StrategyUtil.removeExchange(niftyKey)), kiteConnect);
+                    newTrade = emaSupertrendStrategy.getEmaCrossTrade(emaCross, niftyKey, nameToOptions.get(StrategyUtil.removeExchange(niftyKey)), kiteConnect);
                 }
-            } else if(!emaSupertrendStrategy.getAllTradeIds().isEmpty()) {
+            } else if(!emaSupertrendStrategy.getTradeId().isEmpty()) {
                 // exit-only code, after 14:31
                 if (emaCross.equals(TradingSignal.BUY) && isGreen) {
-                    if (emaSupertrendStrategy.ongoingTradesType().equals(TradingSignal.SELL)) {
+                    if (emaSupertrendStrategy.ongoingTradeType().equals(TradingSignal.SELL)) {
                         logger.info("EMA crossover has happened after the deadline, not placing any new orders and only exiting the previous trades.");
-                        exitAllTrades(emaSupertrendStrategy.getAllTradeIds());
-                        emaSupertrendStrategy.clearRunningTrades();
+                        exitTrade(emaSupertrendStrategy.getTradeId());
+                        emaSupertrendStrategy.clearRunningTrade();
                     }
                 } else if (emaCross.equals(TradingSignal.SELL) && !isGreen) {
-                    if (emaSupertrendStrategy.ongoingTradesType().equals(TradingSignal.BUY)) {
+                    if (emaSupertrendStrategy.ongoingTradeType().equals(TradingSignal.BUY)) {
                         logger.info("EMA crossover has happened after the deadline, not placing any new orders and only exiting the previous trades.");
-                        exitAllTrades(emaSupertrendStrategy.getAllTradeIds());
-                        emaSupertrendStrategy.clearRunningTrades();
+                        exitTrade(emaSupertrendStrategy.getTradeId());
+                        emaSupertrendStrategy.clearRunningTrade();
                     }
                 }
             }
-            int failedCount = 0, newTotal = newTrades.size();
-            if(newTotal > 0) {
-                for (int i = 0; i < newTotal; i++) {
-                    if (!executeTrade(newTrades.get(i))) {
-                        failedCount++;
-                    }
-                }
-                if (failedCount == newTotal) {
-                    logger.warn("All ema trades did not get executed, resetting the values to take future trades properly.");
+            if(newTrade != null) {
+                if (!executeTrade(newTrade)) {
+                    logger.warn("EMA trade did not get executed, resetting the values to take future trades properly.");
                     emaSupertrendStrategy.resetValues();
                 } else {
-                    logger.info("Ema trades placed successfully.");
+                    logger.info("EMA trade placed successfully.");
                     emaSupertrendStrategy.successfulTradesExecution();
+                    LegItem leg = newTrade.getLegs().get(0);
+                    String slOrderId = StrategyUtil.placeRealSLOrder(leg, newTrade.getIntraday(), leg.getEntryPrice() + 40, kiteConnect);
+                    if(!slOrderId.isEmpty()) {
+                        tradeIdToSlOrderIdMap.put(newTrade.getTradeId(), slOrderId);
+                        logger.info("EMA trade's SL order placed successfully.");
+                    }
                 }
             }
         } catch (IOException | KiteException e) {
@@ -871,7 +900,6 @@ public class NiftyStrategyService implements TickListener {
     public void initNumericalStrategyData() {
         try {
             logger.info("Initializing numerical strategy data points.");
-            updateFnoStocksList();
             // TODO - will work properly only for < 500 instruments
             int total = fnoStocksInsts.size();
             String[] keys = new String[total];

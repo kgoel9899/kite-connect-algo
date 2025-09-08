@@ -35,7 +35,7 @@ public class StrategyUtil {
         byte[] uuidBytes = asByteArray(uuid);
         return Base64.getUrlEncoder().withoutPadding().encodeToString(uuidBytes); // 22 chars
     }
-    public static OrderParams mapLegToOrderParams(LegItem leg, boolean intraday, boolean isExiting) {
+    public static OrderParams mapLegToEntryOrderParams(LegItem leg, boolean intraday, boolean isExiting) {
         OrderParams params = new OrderParams();
         params.exchange = leg.getExchange();
         params.tradingsymbol = leg.getSymbol();
@@ -52,6 +52,28 @@ public class StrategyUtil {
         params.validity = Constants.VALIDITY_DAY;
         params.tag = "algoOrder";
         return params;
+    }
+    public static String placeRealSLOrder(LegItem leg, boolean intraday, double slTrigger, KiteConnect kiteConnect) {
+        OrderParams params = new OrderParams();
+        params.exchange = leg.getExchange();
+        params.tradingsymbol = leg.getSymbol();
+        boolean isBuy = leg.getBuysell().equalsIgnoreCase("BUY");
+        params.transactionType = isBuy ? Constants.TRANSACTION_TYPE_SELL : Constants.TRANSACTION_TYPE_BUY;
+        params.orderType = Constants.ORDER_TYPE_SL;
+        if(intraday) params.product = Constants.PRODUCT_MIS;
+        else params.product = Constants.PRODUCT_NRML;
+        params.triggerPrice = slTrigger;
+        params.price = slTrigger;
+        params.quantity = leg.getQty();
+        params.validity = Constants.VALIDITY_DAY;
+        Order response;
+        try {
+            response = kiteConnect.placeOrder(params, Constants.VARIETY_REGULAR);
+            return response.orderId;
+        } catch (Exception | KiteException e) {
+            logger.error("Could not place SL order for the leg {}. {}", leg.getSymbol(), e.getStackTrace());
+            return "";
+        }
     }
     public static MarginCalculationParams mapLegToMarginParams(LegItem leg, boolean intraday) {
         MarginCalculationParams params = new MarginCalculationParams();
@@ -192,6 +214,11 @@ public class StrategyUtil {
         } catch (Exception e) {
             // ignore
         }
+    }
+    public static boolean isOrderOpen(String status) {
+        return status.equals("OPEN") ||
+                status.equals("TRIGGER PENDING") ||
+                status.equals("AMO REQ RECEIVED");
     }
 
     private static byte[] asByteArray(UUID uuid) {
