@@ -290,7 +290,7 @@ public class EmaSuperTrendStrategy {
 
     public void removeTradeIfItsAnEmaTrade(String tradeId) {
         if(ongoingTrade.equals(tradeId)) {
-            logger.info("Exited trade {} and removed from the EMA set.", tradeId);
+            logger.info("Exited trade {} and removed from the EMA class storage.", tradeId);
             ongoingTrade = "";
         }
     }

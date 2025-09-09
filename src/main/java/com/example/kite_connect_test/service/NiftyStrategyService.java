@@ -883,7 +883,7 @@ public class NiftyStrategyService implements TickListener {
                     logger.info("EMA trade placed successfully.");
                     emaSupertrendStrategy.successfulTradesExecution();
                     LegItem leg = newTrade.getLegs().get(0);
-                    String slOrderId = StrategyUtil.placeRealSLOrder(leg, newTrade.getIntraday(), leg.getEntryPrice() + 40, kiteConnect);
+                    String slOrderId = StrategyUtil.placeRealSLOrder(leg, newTrade.getIntraday(), leg.getEntryPrice() + 48, kiteConnect);
                     if(!slOrderId.isEmpty()) {
                         tradeIdToSlOrderIdMap.put(newTrade.getTradeId(), slOrderId);
                         logger.info("EMA trade's SL order placed successfully.");

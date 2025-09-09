@@ -191,8 +191,8 @@ public class StrategyUtil {
         return data;
     }
     public static int getAtmStrikeIndex(ArrayList<Long> ceToks, ArrayList<Long> peToks, TickerManager tickerManager) {
-        tickerManager.subscribeToken(ceToks);
-        tickerManager.subscribeToken(peToks);
+        tickerManager.subscribeTokenQuote(ceToks, false);
+        tickerManager.subscribeTokenQuote(peToks, false);
         sleepForNms(10000); // 10 seconds
         tickerManager.unsubscribeToken(ceToks);
         tickerManager.unsubscribeToken(peToks);
@@ -204,6 +204,17 @@ public class StrategyUtil {
                 index = i;
                 diff = currDiff;
             }
+        }
+        if(index == -1) return index;
+        long ceToken = ceToks.get(index);
+        double ceLtp = tickerManager.getLtp(ceToken);
+        long peToken = peToks.get(index);
+        double peLtp = tickerManager.getLtp(peToken);
+        double ltpSum = ceLtp + peLtp;
+        double avgSum = tickerManager.getAvg(ceToken) + tickerManager.getAvg(peToken);
+        if(ltpSum + 10 > avgSum) {
+            logger.info("LTP sum of {}, consisting of {} and {} is near to the average sum of {}, not executing the BNF straddle", ltpSum, ceLtp, peLtp, avgSum);
+            return -1;
         }
         return index;
     }
