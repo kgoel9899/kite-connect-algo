@@ -250,6 +250,7 @@ public class EmaSuperTrendStrategy {
             trade.setReal(true);
         }
         trade.setStraddle(false);
+        trade.setStopLossRupees(-3800.0); // just in case, SL trigger + limit price does not get executed.
         List<LegItem> legs = new ArrayList<>();
         LegItem leg = new LegItem();
         leg.setInsToken(inst.instrument_token);
