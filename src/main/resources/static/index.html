@@ -241,16 +241,16 @@
       const index = document.getElementById('indexSelect').value;
       const lotSize = lotSizes[index];
       const strikeStep = strikeSteps[index];
-      const defaultExpiry = 'Weekly';
 
       const legRow = document.createElement("div");
       legRow.className = "leg-row";
 
       legRow.innerHTML = `
         <select class="expiryTypeSelect">
-          <option value="Today" ${defaultExpiry === 'Today' ? 'selected' : ''}>Today</option>
-          <option value="Weekly" ${defaultExpiry === 'Weekly' ? 'selected' : ''}>Weekly</option>
-          <option value="Monthly" ${defaultExpiry === 'Monthly' ? 'selected' : ''}>Monthly</option>
+          <option value="" selected>Select Expiry</option>
+          <option value="Today">Today</option>
+          <option value="Weekly">Weekly</option>
+          <option value="Monthly">Monthly</option>
         </select>
         <select class="optionType">
           <option value="CE">CE</option>
@@ -283,26 +283,27 @@
 
     function submitTrade(isReal) {
       const legs = [];
-      document.querySelectorAll('.leg-row').forEach(row => {
+      const rows = document.querySelectorAll('.leg-row');
+
+      for (const row of rows) {
         const expiryType = row.querySelector('.expiryTypeSelect').value;
+        if (!expiryType) {
+          alert("Please select expiry for all legs.");
+          return; // exits the whole function
+        }
+
         const type = row.querySelector('.optionType').value;
         const position = row.querySelector('.positionType').value;
         const spotPrice = parseInt(row.querySelector('.spotPriceInput').value);
         const quantity = parseInt(row.querySelector('.qtyInput').value);
-        const sl = row.querySelector('.slInput').value.trim(); // optional
+        const sl = row.querySelector('.slInput').value.trim();
 
         if (isNaN(spotPrice)) {
           alert("Please enter spot price for all legs.");
           return;
         }
 
-        const leg = {
-          expiryType,
-          type,
-          position,
-          spotPrice,
-          quantity
-        };
+        const leg = { expiryType, type, position, spotPrice, quantity };
         if (sl !== "") {
           const slValue = parseFloat(sl);
           if (!isNaN(slValue) && slValue > 0) {
@@ -310,7 +311,7 @@
           }
         }
         legs.push(leg);
-      });
+      }
 
       if (legs.length === 0) {
         alert("Add at least one leg");

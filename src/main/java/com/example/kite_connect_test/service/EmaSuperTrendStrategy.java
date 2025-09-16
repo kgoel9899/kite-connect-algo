@@ -245,12 +245,14 @@ public class EmaSuperTrendStrategy {
         TradeItem trade = new TradeItem();
         trade.setTradeId("emaCross SELL " + StrategyUtil.generateShortUuid());
         trade.setIntraday(true);
-        trade.setReal(false);
         if(!emaSellOnPaper) {
             trade.setReal(true);
+            trade.setStopLossRupees(-3800.0); // just in case, SL trigger + limit price does not get executed.
+        } else {
+            trade.setReal(false);
+            trade.setStopLossRupees(-3375.0); // 45 points SL
         }
         trade.setStraddle(false);
-        trade.setStopLossRupees(-3800.0); // just in case, SL trigger + limit price does not get executed.
         List<LegItem> legs = new ArrayList<>();
         LegItem leg = new LegItem();
         leg.setInsToken(inst.instrument_token);
