@@ -1,5 +1,6 @@
 package com.example.kite_connect_test.service;
 
+import com.example.kite_connect_test.config.AppConstants;
 import com.example.kite_connect_test.dto.ClientTradeDto;
 import com.example.kite_connect_test.dto.ClientLegDto;
 import com.example.kite_connect_test.dto.ServerLegDto;
@@ -386,7 +387,7 @@ public class NiftyStrategyService implements TickListener {
             ceLeg.setInsToken(cetoken);
             ceLeg.setSymbol(ce.tradingsymbol);
             ceLeg.setExchange("NFO");
-            ceLeg.setQty(35 * lots);
+            ceLeg.setQty(AppConstants.BANKNIFTY_LOT_SIZE * lots);
             ceLeg.setBuysell("SELL");
             legs.add(ceLeg);
 
@@ -394,7 +395,7 @@ public class NiftyStrategyService implements TickListener {
             peLeg.setInsToken(petoken);
             peLeg.setSymbol(pe.tradingsymbol);
             peLeg.setExchange("NFO");
-            peLeg.setQty(35 * lots);
+            peLeg.setQty(AppConstants.BANKNIFTY_LOT_SIZE * lots);
             peLeg.setBuysell("SELL");
             legs.add(peLeg);
 
@@ -685,13 +686,13 @@ public class NiftyStrategyService implements TickListener {
             if(leg.getExitPrice() != null) continue;
             if(leg.getStopLossRupees() == null) continue;
             if(legPnl <= leg.getStopLossRupees()) {
-                logger.info("Leg stoploss of Rs. {} hit for the leg {}, trade {}", leg.getStopLossRupees(), leg.getSymbol(), trade.getTradeId());
+                logger.info("Leg pnl is: {}, stoploss of Rs. {} hit for the leg {}, trade {}", legPnl, leg.getStopLossRupees(), leg.getSymbol(), trade.getTradeId());
                 exitLeg(trade.getTradeId(), i);
                 shouldSaveTrade = false; // trailing thing would also get update in db here
             }
         }
         if(trade.getStopLossRupees() != null && totalPnl <= trade.getStopLossRupees()) {
-            logger.info("Trade stoploss of Rs. {} hit for the trade {}", trade.getStopLossRupees(), trade.getTradeId());
+            logger.info("Trade pnl is: {}, stoploss of Rs. {} hit for the trade {}", totalPnl, trade.getStopLossRupees(), trade.getTradeId());
             exitTrade(trade);
             shouldSaveTrade = false; // trailing thing would also get set here
         }
