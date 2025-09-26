@@ -114,6 +114,26 @@
           transform: rotate(20deg);
         }
 
+        .live-panel {
+          min-width: 400px;
+        }
+
+        .indices {
+          display: grid;
+          grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+          gap: 12px;
+          margin-top: 10px;
+        }
+
+        .index {
+          background: #f8f9fa;
+          border: 1px solid #ddd;
+          border-radius: 6px;
+          padding: 8px 12px;
+          text-align: center;
+          font-size: 15px;
+        }
+
     </style>
 </head>
 <body>
@@ -134,6 +154,20 @@
     </div>
 </div>
 
+<!-- Add a panel for live prices -->
+<div class="container" style="margin-top: 20px;">
+    <div class="panel live-panel">
+        <h2>Live Index Prices</h2>
+        <div class="indices">
+            <div class="index"><b>NIFTY 50:</b> <span id="niftyPrice">--</span></div>
+            <div class="index"><b>SENSEX:</b> <span id="sensexPrice">--</span></div>
+            <div class="index"><b>BANKNIFTY:</b> <span id="bankNiftyPrice">--</span></div>
+            <div class="index"><b>MIDCPNIFTY:</b> <span id="midcpNiftyPrice">--</span></div>
+            <div class="index"><b>BANKEX:</b> <span id="bankexPrice">--</span></div>
+        </div>
+    </div>
+</div>
+
 <!-- Create Trade Panel -->
 <div class="container" style="margin-top: 20px;">
     <div class="panel" style="flex: 2;">
@@ -143,8 +177,9 @@
             <select id="indexSelect" onchange="onIndexChange()">
                 <option value="NIFTY">NIFTY</option>
                 <option value="BANKNIFTY">BANKNIFTY</option>
-                <option value="FINNIFTY">FINNIFTY</option>
+                <option value="MIDCPNIFTY">MIDCPNIFTY</option>
                 <option value="SENSEX">SENSEX</option>
+                <option value="BANKEX">BANKEX</option>
             </select>
         </label>
         <div style="margin-top: 10px;">
@@ -214,15 +249,17 @@
     const lotSizes = {
       NIFTY: 75,
       SENSEX: 20,
-      FINNIFTY: 65,
-      BANKNIFTY: 35
+      BANKEX: 30,
+      BANKNIFTY: 35,
+      MIDCPNIFTY: 140
     };
 
     const strikeSteps = {
       NIFTY: 50,
       BANKNIFTY: 100,
-      FINNIFTY: 50,
-      SENSEX: 100
+      MIDCPNIFTY: 25,
+      SENSEX: 100,
+      BANKEX: 100
     };
 
     function onIndexChange() {
@@ -284,6 +321,8 @@
     function submitTrade(isReal) {
       const legs = [];
       const rows = document.querySelectorAll('.leg-row');
+      let qtySet = new Set();
+      let expirySet = new Set();
 
       for (const row of rows) {
         const expiryType = row.querySelector('.expiryTypeSelect').value;
@@ -291,11 +330,13 @@
           alert("Please select expiry for all legs.");
           return; // exits the whole function
         }
+        expirySet.add(expiryType);
 
         const type = row.querySelector('.optionType').value;
         const position = row.querySelector('.positionType').value;
         const spotPrice = parseInt(row.querySelector('.spotPriceInput').value);
         const quantity = parseInt(row.querySelector('.qtyInput').value);
+        qtySet.add(quantity);
         const sl = row.querySelector('.slInput').value.trim();
 
         if (isNaN(spotPrice)) {
@@ -316,6 +357,24 @@
       if (legs.length === 0) {
         alert("Add at least one leg");
         return;
+      }
+
+      // Check if expiries differ
+      if (expirySet.size > 1) {
+        const proceed = confirm("Expiry selections are not the same across all legs. Do you want to continue?");
+        if (!proceed) {
+          alert("Please select same expiry for all legs.");
+          return;
+        }
+      }
+
+      // Check if quantities differ
+      if (qtySet.size > 1) {
+        const proceed = confirm("Quantities are not the same across all legs. Do you want to continue?");
+        if (!proceed) {
+          alert("Please select same qty for all legs.");
+          return; // Stop if user says No
+        }
       }
 
       const index = document.getElementById('indexSelect').value;
@@ -485,6 +544,27 @@
         stompClient.subscribe('/topic/trades', (message) => {
           const trade = JSON.parse(message.body);
           updateTradeTable(trade);
+        });
+
+        stompClient.subscribe('/topic/live-index-quotes', (message) => {
+          const quotes = JSON.parse(message.body);
+          for (const [symbol, ltp] of Object.entries(quotes)) {
+            if (symbol === "NIFTY 50") {
+              document.getElementById("niftyPrice").textContent = ltp;
+            }
+            if (symbol === "SENSEX") {
+              document.getElementById("sensexPrice").textContent = ltp;
+            }
+            if (symbol === "BANKNIFTY") {
+              document.getElementById("bankNiftyPrice").textContent = ltp;
+            }
+            if (symbol === "MIDCPNIFTY") {
+              document.getElementById("midcpNiftyPrice").textContent = ltp;
+            }
+            if (symbol === "BANKEX") {
+              document.getElementById("bankexPrice").textContent = ltp;
+            }
+          }
         });
 
         stompClient.send("/app/client-ready", {}, {});

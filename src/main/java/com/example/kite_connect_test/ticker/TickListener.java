@@ -7,4 +7,5 @@ public interface TickListener {
     void onOrderUpdate(Order order);
     void initNumericalStrategyData();
     void initEmaCrossoverData();
+    void subscribeIndices();
 }

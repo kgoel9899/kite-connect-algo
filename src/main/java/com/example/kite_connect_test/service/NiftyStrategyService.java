@@ -12,6 +12,7 @@ import com.example.kite_connect_test.model.TradingSignal;
 import com.example.kite_connect_test.ticker.TickListener;
 import com.example.kite_connect_test.ticker.TickerManager;
 import com.example.kite_connect_test.util.StrategyUtil;
+import com.example.kite_connect_test.websocket.publisher.LiveIndexQuoteWebSocketPublisher;
 import com.example.kite_connect_test.websocket.publisher.TradeWebSocketPublisher;
 import com.zerodhatech.kiteconnect.KiteConnect;
 import com.zerodhatech.kiteconnect.kitehttp.exceptions.KiteException;
@@ -63,6 +64,7 @@ public class NiftyStrategyService implements TickListener {
     private boolean numericalDataInitialized = false;
     private boolean emaCrossoverInitialized = false;
     private boolean stopBnfStraddle = false;
+    private boolean indicesSubscribed = false;
 
     Set<String> liquidFnoStocksSet = new HashSet<>(Arrays.asList(
             "ADANIENSOL", "ADANIENT", "ADANIGREEN", "ADANIPORTS",
@@ -99,7 +101,9 @@ public class NiftyStrategyService implements TickListener {
     @Autowired
     private DynamoDbService dynamoDbService;
     @Autowired
-    private TradeWebSocketPublisher webSocketPublisher;
+    private TradeWebSocketPublisher tradeWebSocketPublisher;
+    @Autowired
+    private LiveIndexQuoteWebSocketPublisher liveIndexQuoteWebSocketPublisher;
 
     @Autowired
     public NiftyStrategyService(KiteConnect kiteConnect, TickerManager tickerManager) {
@@ -217,7 +221,7 @@ public class NiftyStrategyService implements TickListener {
     private void saveTrade(TradeItem tradeItem) {
         dynamoDbService.saveTradeInDb(tradeItem);
         ServerTradeDto serverTradeDto = convertToDto(tradeItem);
-        webSocketPublisher.sendTradeUpdate(serverTradeDto);
+        tradeWebSocketPublisher.sendTradeUpdate(serverTradeDto);
         activeTrades.put(tradeItem.getTradeId(), tradeItem);
         logger.info("Trade saved in DB: {}", tradeItem.getTradeId());
     }
@@ -420,9 +424,10 @@ public class NiftyStrategyService implements TickListener {
                 for (LegItem leg : trade.getLegs()) {
                     avgSum += tickerManager.getAvg(leg.getInsToken());
                     ltpSum += tickerManager.getLtp(leg.getInsToken());
-                    if(leg.getSymbol().contains("BANKNIFTY") || leg.getSymbol().contains("FINNIFTY")) delta = 10;
+                    if(leg.getSymbol().contains("BANKNIFTY") || leg.getSymbol().contains("BANKEX")) delta = 10;
                     else if(leg.getSymbol().contains("NIFTY")) delta = 4;
                     else if(leg.getSymbol().contains("SENSEX")) delta = 15;
+                    else if(leg.getSymbol().contains("MIDCPNIFTY")) delta = 3;
                 }
                 if(avgSum < 1) {
                     logger.warn("AVG sum is {} for the trade {}, ignoring the avg sum check", avgSum, trade.getTradeId());
@@ -716,7 +721,7 @@ public class NiftyStrategyService implements TickListener {
                 executor.submit(() -> {
                     if(StrategyUtil.isDevEnv(activeProfile)) {
                         ServerTradeDto dto = convertToDto(trade);
-                        webSocketPublisher.sendTradeUpdate(dto);
+                        tradeWebSocketPublisher.sendTradeUpdate(dto);
                     }
                     checkForTPSLAndTrail(trade);
                 });
@@ -824,6 +829,34 @@ public class NiftyStrategyService implements TickListener {
         emaSupertrendStrategy.initialize(symbolToToken.get("NSE:NIFTY 50"), kiteConnect);
         logger.info("Initialized ema crossover strategy data points.");
         emaCrossoverInitialized = true;
+    }
+
+    @Override
+    public void subscribeIndices() {
+        ArrayList<Long> tokens = new ArrayList<>();
+        tokens.add(symbolToToken.get("NSE:NIFTY 50"));
+        tokens.add(symbolToToken.get("NSE:NIFTY BANK"));
+        tokens.add(symbolToToken.get("NSE:NIFTY MID SELECT"));
+        tokens.add(symbolToToken.get("BSE:SENSEX"));
+        tokens.add(symbolToToken.get("BSE:BANKEX"));
+        tickerManager.subscribeToken(tokens);
+        indicesSubscribed = true;
+    }
+
+    @Scheduled(cron = "*/1 15-59 9 * * MON-FRI", zone = "Asia/Kolkata")
+    @Scheduled(cron = "*/1 * 10-14 * * MON-FRI", zone = "Asia/Kolkata")
+    @Scheduled(cron = "*/1 0-30 15 * * MON-FRI", zone = "Asia/Kolkata")
+    public void liveUpdateIndexPrices() {
+        if(!indicesSubscribed) {
+            return;
+        }
+        Map<String, Double> indexPrice = new HashMap<>();
+        indexPrice.put("NIFTY 50", tickerManager.getLtp(symbolToToken.get("NSE:NIFTY 50")));
+        indexPrice.put("BANKNIFTY", tickerManager.getLtp(symbolToToken.get("NSE:NIFTY BANK")));
+        indexPrice.put("MIDCPNIFTY", tickerManager.getLtp(symbolToToken.get("NSE:NIFTY MID SELECT")));
+        indexPrice.put("SENSEX", tickerManager.getLtp(symbolToToken.get("BSE:SENSEX")));
+        indexPrice.put("BANKEX", tickerManager.getLtp(symbolToToken.get("BSE:BANKEX")));
+        liveIndexQuoteWebSocketPublisher.publishIndexPrice(indexPrice);
     }
 
     // 9:20 to 14:30 - can enter new trades

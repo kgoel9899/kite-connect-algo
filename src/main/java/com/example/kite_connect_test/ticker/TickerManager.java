@@ -63,6 +63,9 @@ public class TickerManager {
                 for (TickListener listener : listeners) {
                     listener.initEmaCrossoverData();
                 }
+                for (TickListener listener : listeners) {
+                    listener.subscribeIndices();
+                }
             }
         });
 
