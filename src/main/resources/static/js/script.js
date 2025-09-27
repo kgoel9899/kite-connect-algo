@@ -1,0 +1,519 @@
+const lotSizes = {
+  NIFTY: 75,
+  SENSEX: 20,
+  BANKEX: 30,
+  BANKNIFTY: 35,
+  MIDCPNIFTY: 140
+};
+
+const strikeSteps = {
+  NIFTY: 50,
+  BANKNIFTY: 100,
+  MIDCPNIFTY: 25,
+  SENSEX: 100,
+  BANKEX: 100
+};
+
+function onIndexChange() {
+  const index = document.getElementById('indexSelect').value;
+  const lotSize = lotSizes[index];
+
+  // Update quantity fields in all legs to match the new lot size
+  document.querySelectorAll('.qtyInput').forEach(input => {
+    let currentQty = parseInt(input.value);
+    let multiplier = Math.max(1, Math.round(currentQty / lotSize)); // Avoid < 1
+    input.value = lotSize * multiplier;
+  });
+}
+
+function addLeg() {
+  const index = document.getElementById('indexSelect').value;
+  const lotSize = lotSizes[index];
+  const strikeStep = strikeSteps[index];
+
+  const legRow = document.createElement("div");
+  legRow.className = "leg-row";
+
+  legRow.innerHTML = `
+    <select class="expiryTypeSelect">
+      <option value="" selected>Select Expiry</option>
+      <option value="Today">Today</option>
+      <option value="Weekly">Weekly</option>
+      <option value="Monthly">Monthly</option>
+    </select>
+    <select class="optionType">
+      <option value="CE">CE</option>
+      <option value="PE">PE</option>
+    </select>
+    <select class="positionType">
+      <option value="SELL">SELL</option>
+      <option value="BUY">BUY</option>
+    </select>
+    <input type="number" class="spotPriceInput width-100" placeholder="Spot Price" />
+    <input type="number" class="slInput width-100" placeholder="SL ₹ (optional)" />
+    <div>
+      <button type="button" onclick="adjustQty(this, -1)">-</button>
+      <input type="number" class="qtyInput" value="${lotSize}" readonly />
+      <button type="button" onclick="adjustQty(this, 1)">+</button>
+    </div>
+    <span class="remove-leg" onclick="this.parentElement.remove()">🗑️</span>
+  `;
+  document.getElementById("legsContainer").appendChild(legRow);
+}
+
+function adjustQty(button, delta) {
+  const index = document.getElementById('indexSelect').value;
+  const lotSize = lotSizes[index];
+  const input = button.parentElement.querySelector(".qtyInput");
+  let value = parseInt(input.value) + delta * lotSize;
+  if (value < lotSize) value = lotSize;
+  input.value = value;
+}
+
+function submitTrade(isReal) {
+  const legs = [];
+  const rows = document.querySelectorAll('.leg-row');
+  let qtySet = new Set();
+  let expirySet = new Set();
+
+  for (const row of rows) {
+    const expiryType = row.querySelector('.expiryTypeSelect').value;
+    if (!expiryType) {
+      alert("Please select expiry for all legs.");
+      return; // exits the whole function
+    }
+    expirySet.add(expiryType);
+
+    const type = row.querySelector('.optionType').value;
+    const position = row.querySelector('.positionType').value;
+    const spotPrice = parseInt(row.querySelector('.spotPriceInput').value);
+    const quantity = parseInt(row.querySelector('.qtyInput').value);
+    qtySet.add(quantity);
+    const sl = row.querySelector('.slInput').value.trim();
+
+    if (isNaN(spotPrice)) {
+      alert("Please enter spot price for all legs.");
+      return;
+    }
+
+    const leg = { expiryType, type, position, spotPrice, quantity };
+    if (sl !== "") {
+      const slValue = parseFloat(sl);
+      if (!isNaN(slValue) && slValue > 0) {
+        leg.stopLossRupees = slValue;
+      }
+    }
+    legs.push(leg);
+  }
+
+  if (legs.length === 0) {
+    alert("Add at least one leg");
+    return;
+  }
+
+  // Check if expiries differ
+  if (expirySet.size > 1) {
+    const proceed = confirm("Expiry selections are not the same across all legs. Do you want to continue?");
+    if (!proceed) {
+      alert("Please select same expiry for all legs.");
+      return;
+    }
+  }
+
+  // Check if quantities differ
+  if (qtySet.size > 1) {
+    const proceed = confirm("Quantities are not the same across all legs. Do you want to continue?");
+    if (!proceed) {
+      alert("Please select same qty for all legs.");
+      return; // Stop if user says No
+    }
+  }
+
+  const index = document.getElementById('indexSelect').value;
+  const isIntraday = document.getElementById('intradayCheckbox').checked;
+  const isStraddle = document.getElementById('straddleCheckbox').checked;
+  const tradeTpValue = document.getElementById('tradeTP').value.trim();
+  let tradeTakeProfitRupees = null;
+  if (tradeTpValue !== "") {
+    const value = parseFloat(tradeTpValue);
+    if (!isNaN(value) && value > 0) {
+      tradeTakeProfitRupees = value;
+    }
+  }
+  const tradeSlValue = document.getElementById('tradeSL').value.trim();
+  let tradeStopLossRupees = null;
+  if (tradeSlValue !== "") {
+    const value = parseFloat(tradeSlValue);
+    if (!isNaN(value) && value > 0) {
+      tradeStopLossRupees = value;
+    }
+  }
+
+  const tradeTrailProfitValue = document.getElementById('tradeTrailProfit').value.trim();
+  let tradeTrailProfitRupees = null;
+  if (tradeTrailProfitValue !== "") {
+    const value = parseFloat(tradeTrailProfitValue);
+    if (!isNaN(value) && value > 0) {
+      tradeTrailProfitRupees = value;
+    }
+  }
+
+  const tradeTrailSlValue = document.getElementById('tradeTrailSl').value.trim();
+  let tradeTrailSlRupees = null;
+  if (tradeTrailSlValue !== "") {
+    const value = parseFloat(tradeTrailSlValue);
+    if (!isNaN(value) && value > 0) {
+      tradeTrailSlRupees = value;
+    }
+  }
+
+  const requestPayload = {
+    index: index,
+    legs: legs,
+    real: isReal,
+    intraday: isIntraday,
+    straddle: isStraddle,
+    takeProfitRupees: tradeTakeProfitRupees,
+    stopLossRupees: tradeStopLossRupees,
+    trailProfitRupees: tradeTrailProfitRupees,
+    trailSlRupees: tradeTrailSlRupees
+  };
+
+  fetch('/api/strategy/execute', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(requestPayload)
+  })
+    .then(response => {
+      return response.text().then(msg => {
+        if (response.ok) {
+          alert("Success: " + msg);
+        } else {
+          alert("Error: " + msg);
+        }
+      });
+    })
+    .catch(error => {
+      alert("Error submitting trade.");
+    });
+}
+
+function stopBnfStraddle() {
+  const btn = document.getElementById("stopBnfStraddle");
+  btn.disabled = true; // disable immediately
+
+  fetch('/api/strategy/stop-bnf-straddle', {
+    method: 'POST'
+  })
+    .then(res => {
+      if (!res.ok) {
+        return res.text().then(msg => {
+          alert("Failed to stop it: " + msg);
+          btn.disabled = false; // re-enable if failure
+        });
+      }
+      return res.text();
+    })
+    .then(msg => {
+      if (msg) {
+        alert("Stopped it: " + msg);
+      }
+    })
+    .catch(err => {
+      alert("Error: " + err);
+      btn.disabled = false; // re-enable if error
+    });
+}
+
+function paperEmaSell() {
+  const btn = document.getElementById("paperEmaSell");
+  btn.disabled = true; // disable immediately
+
+  fetch('/api/strategy/paper-ema-sell', {
+    method: 'POST'
+  })
+    .then(res => {
+      if (!res.ok) {
+        return res.text().then(msg => {
+          alert("Failed to set paper ema sell: " + msg);
+          btn.disabled = false; // re-enable if failure
+        });
+      }
+      return res.text();
+    })
+    .then(msg => {
+      if (msg) {
+        alert("Done: " + msg);
+      }
+    })
+    .catch(err => {
+      alert("Error: " + err);
+      btn.disabled = false; // re-enable if error
+    });
+}
+
+function login() {
+  window.location.href = '/api/strategy/login';
+}
+
+function checkAuth() {
+  const urlParams = new URLSearchParams(window.location.search);
+  if (urlParams.has('login')) {
+    document.getElementById('authStatus').textContent =
+      urlParams.get('login') === 'success' ? 'Authenticated successfully!' : 'Authentication failed';
+  }
+}
+
+let stompClient = null;
+
+function connectWebSocket() {
+  const socket = new SockJS('/ws');
+  stompClient = Stomp.over(socket);
+
+<!--      to disable verbose debugging -->
+  stompClient.debug = () => {};
+
+  stompClient.connect({}, () => {
+    stompClient.subscribe(`/topic/auth-status`, (message) => {
+      const status = JSON.parse(message.body);
+      if (status.authenticated) {
+        document.getElementById('authStatus').textContent = 'Authenticated via WebSocket!';
+        document.querySelectorAll(".btn-requires-auth").forEach(btn => btn.disabled = false);
+        updateData();
+      }
+    });
+
+    stompClient.subscribe(`/topic/btn-status`, (message) => {
+      const status = JSON.parse(message.body);
+      if (status.stopBnfStraddle) {
+        document.getElementById("stopBnfStraddle").disabled = true;
+      }
+      if (status.paperEmaSell) {
+        document.getElementById("paperEmaSell").disabled = true;
+      }
+    });
+
+    stompClient.subscribe('/topic/trades', (message) => {
+      const trade = JSON.parse(message.body);
+      updateTradeTable(trade);
+    });
+
+    stompClient.subscribe('/topic/live-index-quotes', (message) => {
+      const quotes = JSON.parse(message.body);
+      for (const [symbol, ltp] of Object.entries(quotes)) {
+        if (symbol === "NIFTY 50") {
+          document.getElementById("niftyPrice").textContent = ltp;
+        }
+        if (symbol === "SENSEX") {
+          document.getElementById("sensexPrice").textContent = ltp;
+        }
+        if (symbol === "BANKNIFTY") {
+          document.getElementById("bankNiftyPrice").textContent = ltp;
+        }
+        if (symbol === "MIDCPNIFTY") {
+          document.getElementById("midcpNiftyPrice").textContent = ltp;
+        }
+        if (symbol === "BANKEX") {
+          document.getElementById("bankexPrice").textContent = ltp;
+        }
+      }
+    });
+
+    stompClient.send("/app/client-ready", {}, {});
+  });
+}
+
+function updateTradeTable(trade) {
+  const rowId = `trade-${trade.tradeId}`;
+  let row = document.getElementById(rowId);
+
+  const legsHtml = trade.legs.map((leg, index) => {
+    const isExited = leg.exitPrice !== null && leg.exitPrice !== 0;
+    return `
+      <div class="leg-line ${isExited ? 'exited-leg' : ''}">
+        <span class="leg-text">${leg.buysell} ${leg.symbol} @ ${leg.entryPrice}${isExited ? ' → ' + leg.exitPrice : ''} Qty: ${leg.qty}</span>
+        ${!isExited ? `<span class="exit-icon" onclick="closeLeg('${trade.tradeId}', ${index})">❌</span>` : ''}
+      </div>`;
+  }).join('');
+
+  const pnlClass =
+    trade.pnl > 0 ? "pnl-positive" :
+    trade.pnl < 0 ? "pnl-negative" :
+    "pnl-neutral";
+
+  const newRowContent = `
+    <td>${trade.entryTimestamp}</td>
+    <td>${trade.tradeId}</td>
+    <td class="leg-cell">${legsHtml}</td>
+    <td class="pnl-cell ${pnlClass}">
+      ₹ ${trade.pnl?.toFixed(2) ?? '0.00'}
+      <span class="refresh-icon" onclick="refreshTrade('${trade.tradeId}')" title="Refresh PnL">🔄</span>
+    </td>
+    <td>
+      <button onclick="exitTrade('${trade.tradeId}')">❌</button>
+    </td>
+  `;
+
+  if (row) {
+    row.innerHTML = newRowContent;
+  } else {
+    row = document.createElement("tr");
+    row.id = rowId;
+    row.innerHTML = newRowContent;
+    document.querySelector("#tradeLog tbody").prepend(row);
+  }
+}
+
+function refreshTrade(tradeId) {
+  fetch(`/api/strategy/trade/${tradeId}`)
+    .then(res => {
+      if (!res.ok) {
+        alert("Trade not found");
+        throw new Error(`HTTP ${res.status}`);
+      }
+      return res.json();
+    })
+    .then(trade => {
+      updateTradeTable(trade);
+    })
+    .catch(err => {
+    });
+}
+
+function closeLeg(tradeId, legIndex) {
+  if (!confirm("Are you sure you want to close this leg?")) return;
+
+  fetch(`/api/strategy/exit-leg?tradeId=${tradeId}&legIndex=${legIndex}`, {
+    method: 'POST'
+  })
+    .then(res => {
+      if (res.ok) {
+        alert("Leg exited");
+      } else {
+        alert("Failed to exit leg");
+      }
+    })
+    .catch(err => {
+      alert("Error exiting leg");
+    });
+}
+
+function exitTrade(tradeId) {
+  if (!confirm("Are you sure you want to exit the entire trade?")) return;
+
+  fetch(`/api/strategy/exit-trade?tradeId=${tradeId}`, {
+    method: 'POST'
+  })
+    .then(res => {
+      if (res.ok) {
+        alert("Trade exited successfully.");
+      } else {
+        return res.text().then(msg => alert("Failed to exit trade: " + msg));
+      }
+    })
+    .catch(err => {
+      alert("Error exiting trade.");
+    });
+}
+
+async function updateData() {
+  try {
+    const res = await fetch('/api/strategy/trades');
+    const trades = await res.json();
+    trades.forEach(updateTradeTable);
+  } catch (err) {
+  }
+}
+
+function refreshAllTrades() {
+  fetch('/api/strategy/refreshDbTrades')
+    .then(res => {
+      if (!res.ok) {
+        alert("Failed to fetch trades from DB.");
+        throw new Error(`HTTP ${res.status}`);
+      }
+      return res.json();
+    })
+    .then(trades => {
+      trades.forEach(updateTradeTable);
+    })
+    .catch(err => {
+      alert("Error refreshing trades.");
+    });
+}
+
+function closeAllTrades() {
+  if (!confirm("Are you sure you want to close ALL trades?")) return;
+
+  fetch('/api/strategy/exit-all-trades', {
+    method: 'POST'
+  })
+    .then(res => {
+      if (res.ok) {
+        alert("All trades exited successfully.");
+      } else {
+        return res.text().then(msg => alert("Failed to exit all trades: " + msg));
+      }
+    })
+    .catch(err => {
+      alert("Error while exiting all trades.");
+    });
+}
+
+
+function setRequestToken() {
+  const token = document.getElementById("manualToken").value;
+  if (!token) {
+    alert("Please enter a token");
+    return;
+  }
+
+  fetch('/api/strategy/set-token', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ requestToken: token })
+  })
+    .then(res => {
+      if (res.ok) {
+        if (stompClient && stompClient.connected) {
+          stompClient.send("/app/client-ready", {}, {});
+        }
+      } else {
+        return res.text().then(msg => alert(`Failed to set token: ${msg}`));
+      }
+    })
+    .catch(err => {
+      alert("Error setting token");
+    });
+}
+
+function setAccessToken() {
+  const token = document.getElementById("manualAccessToken").value;
+  if (!token) {
+    alert("Please enter a token");
+    return;
+  }
+
+  fetch('/api/strategy/set-access-token', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ accessToken: token })
+  })
+    .then(res => {
+      if (res.ok) {
+        if (stompClient && stompClient.connected) {
+          stompClient.send("/app/client-ready", {}, {});
+        }
+      } else {
+        return res.text().then(msg => alert(`Failed to set token: ${msg}`));
+      }
+    })
+    .catch(err => {
+      alert("Error setting token");
+    });
+}
+
+// Initial setup
+checkAuth();
+onIndexChange();
+connectWebSocket();
