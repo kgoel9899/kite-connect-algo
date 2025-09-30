@@ -293,8 +293,20 @@ public class EmaSuperTrendStrategy {
 
     public void removeTradeIfItsAnEmaTrade(String tradeId) {
         if(ongoingTrade.equals(tradeId)) {
-            logger.info("Exited trade {} and removed from the EMA class storage.", tradeId);
+            logger.info("Exited trade {} and removed from the EMA class storage. Resetted the runningTrade signal to NONE", tradeId);
             ongoingTrade = "";
+            runningTrade = TradingSignal.NONE;
         }
+    }
+
+    public String getEmaCrossoverType(TradingSignal signal) {
+        if(signal.equals(TradingSignal.BUY)) return "BUY";
+        else if(signal.equals(TradingSignal.SELL)) return "SELL";
+        else return "NONE";
+    }
+
+    public String getSuperTrendSignal(boolean isGreen) {
+        if(isGreen) return "GREEN";
+        else return "RED";
     }
 }
