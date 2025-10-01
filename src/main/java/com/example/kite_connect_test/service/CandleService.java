@@ -6,6 +6,9 @@ import org.slf4j.LoggerFactory;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 
+import java.time.LocalTime;
+import java.time.ZoneId;
+import java.time.ZonedDateTime;
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -20,6 +23,13 @@ public class CandleService {
 
     // Called on every tick
     public void onTick(long token, double price) {
+        ZonedDateTime nowTime = ZonedDateTime.now(ZoneId.of("Asia/Kolkata"));
+        LocalTime currentTime = nowTime.toLocalTime();
+        LocalTime marketOpen = LocalTime.of(9, 15);
+        LocalTime marketClose = LocalTime.of(15, 30);
+        if (currentTime.isBefore(marketOpen) || currentTime.isAfter(marketClose)) {
+            return; // Ignore ticks outside market hours
+        }
         long now = System.currentTimeMillis();
         long alignedStart = (now / TF_MS) * TF_MS;
         Deque<CandleOHLC> deque = activeCandles.computeIfAbsent(token, t -> new ArrayDeque<>());

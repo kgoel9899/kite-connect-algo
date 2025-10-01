@@ -877,7 +877,7 @@ public class NiftyStrategyService implements TickListener {
             TradingSignal emaCross = emaSupertrendStrategy.emaCrossover();
             boolean isGreen = emaSupertrendStrategy.isSuperTrendGreen();
             if(emaCross != TradingSignal.NONE) {
-                logger.info("EMA cross gave the signal to {}. SuperTrend is {}", emaSupertrendStrategy.getEmaCrossoverType(emaCross), emaSupertrendStrategy.getSuperTrendSignal(isGreen));
+                logger.info("EMA cross gave the signal to {}. SuperTrend is {}.", emaSupertrendStrategy.getEmaCrossoverType(emaCross), emaSupertrendStrategy.getSuperTrendSignal(isGreen));
             }
             TradeItem newTrade = null;
             if(allowNewEntries) { // only allow before 14:31
