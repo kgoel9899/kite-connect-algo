@@ -139,7 +139,7 @@ function submitTrade(isReal) {
   if (rows.length > 1 && optionTypeSet.size === 1) {
     const proceed = confirm("Option types (CE/PE) are the same across all legs. Do you want to continue?");
     if (!proceed) {
-      alert("Please select different options type for all legs.");
+      alert("Please select different options types.");
       return;
     }
   }
