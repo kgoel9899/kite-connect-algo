@@ -75,6 +75,7 @@ function submitTrade(isReal) {
   const rows = document.querySelectorAll('.leg-row');
   let qtySet = new Set();
   let expirySet = new Set();
+  let optionTypeSet = new Set();
 
   for (const row of rows) {
     const expiryType = row.querySelector('.expiryTypeSelect').value;
@@ -85,10 +86,13 @@ function submitTrade(isReal) {
     expirySet.add(expiryType);
 
     const type = row.querySelector('.optionType').value;
+    optionTypeSet.add(type);
+
     const position = row.querySelector('.positionType').value;
     const spotPrice = parseInt(row.querySelector('.spotPriceInput').value);
     const quantity = parseInt(row.querySelector('.qtyInput').value);
     qtySet.add(quantity);
+
     const sl = row.querySelector('.slInput').value.trim();
 
     if (isNaN(spotPrice)) {
@@ -99,9 +103,11 @@ function submitTrade(isReal) {
     const leg = { expiryType, type, position, spotPrice, quantity };
     if (sl !== "") {
       const slValue = parseFloat(sl);
-      if (!isNaN(slValue) && slValue > 0) {
-        leg.stopLossRupees = slValue;
+      if (isNaN(slValue) || slValue < 0) {
+        alert("Invalid Leg SL value.");
+        return;
       }
+      leg.stopLossRupees = slValue;
     }
     legs.push(leg);
   }
@@ -129,6 +135,15 @@ function submitTrade(isReal) {
     }
   }
 
+  // Check if option types are the same
+  if (rows.length > 1 && optionTypeSet.size === 1) {
+    const proceed = confirm("Option types (CE/PE) are the same across all legs. Do you want to continue?");
+    if (!proceed) {
+      alert("Please select different options type for all legs.");
+      return;
+    }
+  }
+
   const index = document.getElementById('indexSelect').value;
   const isIntraday = document.getElementById('intradayCheckbox').checked;
   const isStraddle = document.getElementById('straddleCheckbox').checked;
@@ -136,35 +151,43 @@ function submitTrade(isReal) {
   let tradeTakeProfitRupees = null;
   if (tradeTpValue !== "") {
     const value = parseFloat(tradeTpValue);
-    if (!isNaN(value) && value > 0) {
-      tradeTakeProfitRupees = value;
+    if (isNaN(value) || value < 0) {
+      alert("Invalid Target Profit value.");
+      return;
     }
+    tradeTakeProfitRupees = value;
   }
   const tradeSlValue = document.getElementById('tradeSL').value.trim();
   let tradeStopLossRupees = null;
   if (tradeSlValue !== "") {
     const value = parseFloat(tradeSlValue);
-    if (!isNaN(value) && value > 0) {
-      tradeStopLossRupees = value;
+    if (isNaN(value) || value < 0) {
+      alert("Invalid SL value.");
+      return;
     }
+    tradeStopLossRupees = value;
   }
 
   const tradeTrailProfitValue = document.getElementById('tradeTrailProfit').value.trim();
   let tradeTrailProfitRupees = null;
   if (tradeTrailProfitValue !== "") {
     const value = parseFloat(tradeTrailProfitValue);
-    if (!isNaN(value) && value > 0) {
-      tradeTrailProfitRupees = value;
+    if (isNaN(value) || value < 0) {
+      alert("Invalid Trail Profit value.");
+      return;
     }
+    tradeTrailProfitRupees = value;
   }
 
   const tradeTrailSlValue = document.getElementById('tradeTrailSl').value.trim();
   let tradeTrailSlRupees = null;
   if (tradeTrailSlValue !== "") {
     const value = parseFloat(tradeTrailSlValue);
-    if (!isNaN(value) && value > 0) {
-      tradeTrailSlRupees = value;
+    if (isNaN(value) || value < 0) {
+      alert("Invalid Trail SL value.");
+      return;
     }
+    tradeTrailSlRupees = value;
   }
 
   const requestPayload = {
