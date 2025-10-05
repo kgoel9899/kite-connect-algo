@@ -293,9 +293,8 @@ public class EmaSuperTrendStrategy {
 
     public void removeTradeIfItsAnEmaTrade(String tradeId) {
         if(ongoingTrade.equals(tradeId)) {
-            logger.info("Exited trade {} and removed from the EMA class storage. Resetted the runningTrade signal to NONE", tradeId);
+            logger.info("Exited trade {} and removed from the EMA class storage. Not resetting the runningTrade signal as I don't want the same crossover trade to happen again.", tradeId);
             ongoingTrade = "";
-            runningTrade = TradingSignal.NONE;
         }
     }
 
