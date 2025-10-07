@@ -516,31 +516,7 @@ public class NiftyStrategyService implements TickListener {
         return null;
     }
 
-    public boolean exitAllTrades() {
-        for(TradeItem trade : activeTrades.values()) {
-            if(!exitTrade(trade)) {
-                return false;
-            }
-        }
-        return true;
-    }
-
-    public boolean exitAllTrades(Set<String> tradeIds) {
-        List<String> ids = new ArrayList<>(tradeIds);
-        for(String id : ids) {
-            if(!exitTrade(id)) {
-                return false;
-            }
-        }
-        return true;
-    }
-
-    public boolean exitTrade(String tradeId) {
-        TradeItem trade = activeTrades.get(tradeId);
-        return exitTrade(trade);
-    }
-
-    private void cancelOpenOrders(TradeItem trade) {
+    private void cancelOpenSLOrders(TradeItem trade) {
         String tradeId = trade.getTradeId();
         try {
             if(!tradeIdToSlOrderIdMap.containsKey(tradeId)) {
@@ -560,26 +536,55 @@ public class NiftyStrategyService implements TickListener {
         }
     }
 
+    public boolean exitAllTrades() {
+        boolean bad = false;
+        for(TradeItem trade : activeTrades.values()) {
+            if (!exitTrade(trade)) {
+                logger.error("Failed to exit the trade {}.", trade.getTradeId());
+                bad = true;
+            }
+        }
+        return !bad;
+    }
+
+    public boolean exitTrade(String tradeId) {
+        TradeItem trade = activeTrades.get(tradeId);
+        return exitTrade(trade);
+    }
+
     private boolean exitTrade(TradeItem trade) {
         if(trade.getExitTimestamp() != null) {
             logger.info("Trade {} already exited, skipping", trade.getTradeId());
-            return false;
+            return true;
         }
-        cancelOpenOrders(trade);
+        cancelOpenSLOrders(trade);
         List<LegItem> tradeLegs = trade.getLegs();
+        boolean bad = false;
         for (int i=0;i<tradeLegs.size();i++) {
             // first exit sold legs to avoid any margin problems
             if(trade.getExitTimestamp() != null) break;
             if(tradeLegs.get(i).getBuysell().equalsIgnoreCase("SELL")) {
-                exitLeg(trade.getTradeId(), i);
+                if(!exitLeg(trade.getTradeId(), i)) {
+                    bad = true;
+                    break;
+                }
             }
         }
-        for (int i=0;i<tradeLegs.size();i++) {
-            // then exit bought legs
-            if(trade.getExitTimestamp() != null) break;
-            if(tradeLegs.get(i).getBuysell().equalsIgnoreCase("BUY")) {
-                exitLeg(trade.getTradeId(), i);
+        if(!bad) {
+            for (int i = 0; i < tradeLegs.size(); i++) {
+                // then exit bought legs
+                if (trade.getExitTimestamp() != null) break;
+                if (tradeLegs.get(i).getBuysell().equalsIgnoreCase("BUY")) {
+                    if(!exitLeg(trade.getTradeId(), i)) {
+                        bad = true;
+                        break;
+                    }
+                }
             }
+        }
+        if(bad) {
+            logger.error("Trade {} could not be exited completely as one of its legs could not be exited.", trade.getTradeId());
+            return false;
         }
         activeTrades.remove(trade.getTradeId());
         return true;
@@ -612,7 +617,7 @@ public class NiftyStrategyService implements TickListener {
         LegItem leg = legs.get(legIndex);
         if(leg.getExitPrice() != null) {
             logger.info("Leg {} of trade {} already exited, skipping.", leg.getSymbol(), tradeId);
-            return false;
+            return true;
         }
         if(trade.getReal()) {
             try {
@@ -883,16 +888,18 @@ public class NiftyStrategyService implements TickListener {
             if(allowNewEntries) { // only allow before 14:31
                 if (emaCross.equals(TradingSignal.BUY) && isGreen) {
                     if (emaSupertrendStrategy.ongoingTradeType().equals(TradingSignal.SELL)) {
-                        logger.info("Previously a SELL trade was placed, but now an upward crossover has been made. Exiting the previous trade.");
-                        exitTrade(emaSupertrendStrategy.getTradeId());
-                        emaSupertrendStrategy.clearRunningTrade();
+                        logger.info("Previously a SELL trade was placed, but now an upward crossover has been made. Exiting the previous trade, if not exited yet.");
+                        String tradeId = emaSupertrendStrategy.getTradeId();
+                        if(!tradeId.isEmpty()) exitTrade(tradeId);
+                        else logger.info("Previous EMA crossover trade has already been exited.");
                     }
                     newTrade = emaSupertrendStrategy.getEmaCrossTrade(emaCross, niftyKey, nameToOptions.get(StrategyUtil.removeExchange(niftyKey)), kiteConnect);
                 } else if (emaCross.equals(TradingSignal.SELL) && !isGreen) {
                     if (emaSupertrendStrategy.ongoingTradeType().equals(TradingSignal.BUY)) {
-                        logger.info("Previously a BUY trade was placed, but now a downward crossover has been made. Exiting the previous trade.");
-                        exitTrade(emaSupertrendStrategy.getTradeId());
-                        emaSupertrendStrategy.clearRunningTrade();
+                        logger.info("Previously a BUY trade was placed, but now a downward crossover has been made. Exiting the previous trade, if not exited yet.");
+                        String tradeId = emaSupertrendStrategy.getTradeId();
+                        if(!tradeId.isEmpty()) exitTrade(tradeId);
+                        else logger.info("Previous EMA crossover trade has already been exited.");
                     }
                     newTrade = emaSupertrendStrategy.getEmaCrossTrade(emaCross, niftyKey, nameToOptions.get(StrategyUtil.removeExchange(niftyKey)), kiteConnect);
                 }
@@ -900,15 +907,17 @@ public class NiftyStrategyService implements TickListener {
                 // exit-only code, after 14:31
                 if (emaCross.equals(TradingSignal.BUY) && isGreen) {
                     if (emaSupertrendStrategy.ongoingTradeType().equals(TradingSignal.SELL)) {
-                        logger.info("EMA crossover has happened after the deadline, not placing any new orders and only exiting the previous trades.");
-                        exitTrade(emaSupertrendStrategy.getTradeId());
-                        emaSupertrendStrategy.clearRunningTrade();
+                        logger.info("EMA crossover has happened after the deadline, not placing any new orders and only exiting the previous trade, if not exited yet.");
+                        String tradeId = emaSupertrendStrategy.getTradeId();
+                        if(!tradeId.isEmpty()) exitTrade(tradeId);
+                        else logger.info("Previous EMA crossover trade has already been exited.");
                     }
                 } else if (emaCross.equals(TradingSignal.SELL) && !isGreen) {
                     if (emaSupertrendStrategy.ongoingTradeType().equals(TradingSignal.BUY)) {
-                        logger.info("EMA crossover has happened after the deadline, not placing any new orders and only exiting the previous trades.");
-                        exitTrade(emaSupertrendStrategy.getTradeId());
-                        emaSupertrendStrategy.clearRunningTrade();
+                        logger.info("EMA crossover has happened after the deadline, not placing any new orders and only exiting the previous trade, if not exited yet.");
+                        String tradeId = emaSupertrendStrategy.getTradeId();
+                        if(!tradeId.isEmpty()) exitTrade(tradeId);
+                        else logger.info("Previous EMA crossover trade has already been exited.");
                     }
                 }
             }

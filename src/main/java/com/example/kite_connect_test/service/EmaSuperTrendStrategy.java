@@ -287,10 +287,6 @@ public class EmaSuperTrendStrategy {
         return ongoingTrade;
     }
 
-    public void clearRunningTrade() {
-        ongoingTrade = "";
-    }
-
     public void removeTradeIfItsAnEmaTrade(String tradeId) {
         if(ongoingTrade.equals(tradeId)) {
             logger.info("Exited trade {} and removed from the EMA class storage. Not resetting the runningTrade signal as I don't want the same crossover trade to happen again.", tradeId);

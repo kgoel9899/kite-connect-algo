@@ -111,7 +111,7 @@ public class KiteController {
         if (strategyService.exitAllTrades()) {
             return ResponseEntity.ok("All trades exited successfully.");
         } else {
-            return ResponseEntity.status(HttpStatus.BAD_REQUEST).body("Failed to exit all trades.");
+            return ResponseEntity.status(HttpStatus.BAD_REQUEST).body("Exited as many trades as possible, but failed to exit one or more trades.");
         }
     }
 
