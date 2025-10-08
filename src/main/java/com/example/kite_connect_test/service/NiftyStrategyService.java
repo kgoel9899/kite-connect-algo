@@ -1280,7 +1280,6 @@ public class NiftyStrategyService implements TickListener {
         if(!activeTrades.containsKey(tradeId)) {
             trade = dynamoDbService.getTradeById(tradeId);
             if(trade == null) return null;
-            activeTrades.put(tradeId, trade);
         } else trade = activeTrades.get(tradeId);
         return convertToDto(trade);
     }
