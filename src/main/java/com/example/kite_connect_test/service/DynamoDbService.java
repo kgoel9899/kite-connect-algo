@@ -41,4 +41,18 @@ public class DynamoDbService {
         Key key = Key.builder().partitionValue(tradeId).build();
         return tradeTable.getItem(r -> r.key(key));
     }
+
+    public boolean deleteTrade(String tradeId) {
+        try {
+            Key key = Key.builder()
+                    .partitionValue(tradeId)
+                    .build();
+
+            tradeTable.deleteItem(key);
+            return true;
+        } catch (Exception e) {
+            e.printStackTrace();
+            return false;
+        }
+    }
 }

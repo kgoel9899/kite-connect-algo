@@ -90,6 +90,16 @@ public class KiteController {
         }
     }
 
+    @DeleteMapping("/delete-trade/{tradeId}")
+    public ResponseEntity<String> deleteTrade(@PathVariable String tradeId) {
+        boolean deleted = strategyService.deleteTrade(tradeId);
+        if (deleted) {
+            return ResponseEntity.ok("Trade deleted successfully");
+        } else {
+            return ResponseEntity.status(HttpStatus.BAD_REQUEST).body("Unable to delete the trade.");
+        }
+    }
+
     @MessageMapping("/client-ready")
     public void clientReady() {
         authWebSocketPublisher.notifyAuthStatus(authenticated);

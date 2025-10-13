@@ -374,6 +374,7 @@ function updateTradeTable(trade) {
     </td>
     <td>
       <button onclick="exitTrade('${trade.tradeId}')">❌</button>
+      <button onclick="deleteTrade('${trade.tradeId}')">🗑️</button>
     </td>
   `;
 
@@ -437,6 +438,27 @@ function exitTrade(tradeId) {
     .catch(err => {
       alert("Error exiting trade.");
     });
+}
+
+function deleteTrade(tradeId) {
+  if (!confirm(`Are you sure you want to permanently delete Trade ${tradeId}?`)) return;
+
+  fetch(`/api/strategy/delete-trade/${tradeId}`, {
+    method: 'DELETE'
+  })
+  .then(res => {
+    if (res.ok) {
+      alert(`Trade ${tradeId} deleted successfully.`);
+      // Remove from UI table
+      const row = document.getElementById(`trade-${tradeId}`);
+      if (row) row.remove();
+    } else {
+      return res.text().then(msg => alert(`Failed to delete: ${msg}`));
+    }
+  })
+  .catch(err => {
+    alert("Error deleting trade: " + err);
+  });
 }
 
 async function updateData() {

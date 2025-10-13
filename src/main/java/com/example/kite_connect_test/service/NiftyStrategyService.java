@@ -590,6 +590,27 @@ public class NiftyStrategyService implements TickListener {
         return true;
     }
 
+    public boolean deleteTrade(String tradeId) {
+        TradeItem trade = activeTrades.get(tradeId);
+        if(trade == null) {
+            logger.error("Trade {} does not exist. Unable to remove from the DB. DEBUGGGG", tradeId);
+            return false;
+        }
+        boolean deleted = dynamoDbService.deleteTrade(tradeId);
+        if(deleted) {
+            ArrayList<Long> unsubToks = new ArrayList<>();
+            for (LegItem leg : trade.getLegs()) {
+                if (leg.getExitPrice() == null) {
+                    unsubToks.add(leg.getInsToken());
+                }
+            }
+            tickerManager.unsubscribeToken(unsubToks);
+            activeTrades.remove(tradeId);
+            logger.info("Trade {} successfully deleted and removed from the DB.", tradeId);
+        }
+        return deleted;
+    }
+
     private void updateTradeAfterLegExited(TradeItem trade, LegItem leg) {
         trade.setPnl(trade.getPnl() + calculateLegPnl(leg));
         boolean open = false;
