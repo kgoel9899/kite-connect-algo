@@ -1,6 +1,8 @@
 package com.example.kite_connect_test.service;
 
 import com.example.kite_connect_test.model.TradeItem;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import software.amazon.awssdk.enhanced.dynamodb.DynamoDbTable;
@@ -16,6 +18,8 @@ public class DynamoDbService {
 
     @Autowired
     private DynamoDbTable<TradeItem> tradeTable;
+
+    private static final Logger logger = LoggerFactory.getLogger(DynamoDbService.class);
 
     public void saveTradeInDb(TradeItem tradeItem) {
         tradeTable.putItem(tradeItem);
@@ -51,7 +55,7 @@ public class DynamoDbService {
             tradeTable.deleteItem(key);
             return true;
         } catch (Exception e) {
-            e.printStackTrace();
+            logger.error("Unable to delete the trade {}", e.getStackTrace());
             return false;
         }
     }
