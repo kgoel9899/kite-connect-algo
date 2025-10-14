@@ -60,9 +60,9 @@ public class TickerManager {
                         listener.initNumericalStrategyData();
                     }
                 }
-                for (TickListener listener : listeners) {
-                    listener.initEmaCrossoverData();
-                }
+//                for (TickListener listener : listeners) {
+//                    listener.initEmaCrossoverData();
+//                }
                 for (TickListener listener : listeners) {
                     listener.subscribeIndices();
                 }

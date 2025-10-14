@@ -887,8 +887,8 @@ public class NiftyStrategyService implements TickListener {
 
     // 9:20 to 14:30 - can enter new trades
     // and till 15:15 - can exit old trades
-    @Scheduled(cron = "1 20-59/5 9 * * *", zone = "Asia/Kolkata")
-    @Scheduled(cron = "1 0/5 10-15 * * *", zone = "Asia/Kolkata")
+//    @Scheduled(cron = "1 20-59/5 9 * * *", zone = "Asia/Kolkata")
+//    @Scheduled(cron = "1 0/5 10-15 * * *", zone = "Asia/Kolkata")
     public void executeEmaCrossoverOrder() {
         if(!emaCrossoverInitialized) {
             return;
