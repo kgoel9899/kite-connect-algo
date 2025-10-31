@@ -88,10 +88,10 @@ public class NiftyStrategyService implements TickListener {
             "POLYCAB", "PFC", "POWERGRID", "RBLBANK", "RVNL",
             "RELIANCE", "SBILIFE", "SRF", "SHRIRAMFIN",
             "SIEMENS", "SONACOMS", "SUNPHARMA", "TVSMOTOR",
-            "TATACHEM", "TCS", "TATACONSUM", "TATAELXSI",
-            "TATAMOTORS", "TATAPOWER", "TECHM", "TITAGARH",
-            "TITAN", "TRENT", "UNOMINDA", "UPL",
-            "ULTRACEMCO", "VBL", "VOLTAS", "WIPRO"
+            "TCS", "TATACONSUM", "TATAELXSI", "TATAMOTORS",
+            "TATAPOWER", "TECHM", "TITAGARH", "TITAN",
+            "TRENT", "UNOMINDA", "UPL", "ULTRACEMCO", "VBL",
+            "VOLTAS", "WIPRO"
     ));
 
     private static final Logger logger = LoggerFactory.getLogger(NiftyStrategyService.class);
@@ -480,8 +480,8 @@ public class NiftyStrategyService implements TickListener {
     }
 
     private double getInstLTP(long token) {
-        tickerManager.subscribeToken(token);
-        for (int i = 0; i < 10; i++) { // Retry for ~1000ms max
+        tickerManager.subscribeTokenQuote(new ArrayList<>(List.of(token)), true);
+        for (int i = 0; i < 5; i++) { // Retry for ~500ms max
             double ltp = tickerManager.getLtp(token);
             if (ltp > 0) return ltp;
             StrategyUtil.sleepForNms(100); // Wait for tick

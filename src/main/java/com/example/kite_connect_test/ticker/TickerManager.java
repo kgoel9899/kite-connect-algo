@@ -174,24 +174,27 @@ public class TickerManager {
                 .filter(subscribedTokens::add) // add() returns false if already present
                 .peek(token -> latestTicks.computeIfAbsent(token, t -> new MyOHLC()))
                 .collect(Collectors.toCollection(ArrayList::new));
-        if(shouldConvertToLTP) {
-            quoteTokens.addAll(tokens);
-        }
         if (!newTokens.isEmpty()) {
+            if(shouldConvertToLTP) {
+                quoteTokens.addAll(tokens);
+            }
             ticker.subscribe(newTokens);
             ticker.setMode(newTokens, KiteTicker.modeQuote);
         }
     }
 
     public void unsubscribeToken(long token) {
-        if (subscribedTokens.remove(token)) {
-            ticker.unsubscribe(new ArrayList<>(List.of(token)));
-        }
+        unsubscribeToken(new ArrayList<>(List.of(token)));
     }
 
     public void unsubscribeToken(ArrayList<Long> tokens) {
-        tokens.forEach(subscribedTokens::remove);
-        ticker.unsubscribe(tokens);
+        ArrayList<Long> unsubToks = new ArrayList<>();
+        tokens.forEach(token -> {
+            if(subscribedTokens.remove(token)) {
+                latestTicks.remove(token);
+            }
+        });
+        ticker.unsubscribe(unsubToks);
     }
 
     public void addListener(TickListener listener) {
