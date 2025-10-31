@@ -8,4 +8,5 @@ public interface TickListener {
     void initNumericalStrategyData();
     void initEmaCrossoverData();
     void subscribeIndices();
+    void placeBuyOrdersForSoldStockOptions();
 }

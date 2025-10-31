@@ -869,6 +869,31 @@ public class NiftyStrategyService implements TickListener {
         indicesSubscribed = true;
     }
 
+    @Override
+    public void placeBuyOrdersForSoldStockOptions() {
+        if(StrategyUtil.isDevEnv(activeProfile)) {
+            return;
+        }
+        try {
+            List<Position> positions = kiteConnect.getPositions().get("net");
+            for(Position pos : positions) {
+                String tradingSymbol = pos.tradingSymbol;
+                String exchange = pos.exchange;
+                int netQty = pos.netQuantity;
+                if(StrategyUtil.isIndexOrIndexFnoSymbol(tradingSymbol)) continue;
+                if(!exchange.equals("NFO") && !exchange.equals("BFO")) continue;
+                if(netQty >= 0) continue; // = 0 to take care already exited trades (where buy qty == sell qty)
+                String orderId = StrategyUtil.placeRealLimitOrder(exchange, tradingSymbol,
+                        true, pos.product.equals("MIS"),0.1, Math.abs(netQty), kiteConnect);
+                if(!orderId.isEmpty()) {
+                    logger.info("Successfully placed buy limit order for the trade {}.", tradingSymbol);
+                }
+            }
+        } catch (Exception | KiteException e) {
+            logger.error("Unable to fetch live positions. {}", e.getStackTrace());
+        }
+    }
+
     @Scheduled(cron = "*/1 15-59 9 * * MON-FRI", zone = "Asia/Kolkata")
     @Scheduled(cron = "*/1 * 10-14 * * MON-FRI", zone = "Asia/Kolkata")
     @Scheduled(cron = "*/1 0-30 15 * * MON-FRI", zone = "Asia/Kolkata")

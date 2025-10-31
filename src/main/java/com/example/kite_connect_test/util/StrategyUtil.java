@@ -74,6 +74,28 @@ public class StrategyUtil {
             return "";
         }
     }
+    public static String placeRealLimitOrder(String exchange, String tradingSymbol,
+                                             boolean isBuy, boolean intraday,
+                                             double limitPrice, int qty,
+                                             KiteConnect kiteConnect) {
+        OrderParams params = new OrderParams();
+        params.exchange = exchange;
+        params.tradingsymbol = tradingSymbol;
+        params.transactionType = isBuy ? Constants.TRANSACTION_TYPE_BUY : Constants.TRANSACTION_TYPE_SELL;
+        params.orderType = Constants.ORDER_TYPE_LIMIT;
+        if(intraday) params.product = Constants.PRODUCT_MIS;
+        else params.product = Constants.PRODUCT_NRML;
+        params.price = limitPrice;
+        params.quantity = qty;
+        params.validity = Constants.VALIDITY_DAY;
+        try {
+            Order response = kiteConnect.placeOrder(params, Constants.VARIETY_REGULAR);
+            return response.orderId;
+        } catch (Exception | KiteException e) {
+            logger.error("Could not place limit order for the symbol {} at price {}. {}", tradingSymbol, limitPrice, e.getStackTrace());
+            return "";
+        }
+    }
     public static MarginCalculationParams mapLegToMarginParams(LegItem leg, boolean intraday) {
         MarginCalculationParams params = new MarginCalculationParams();
         params.exchange = leg.getExchange();
@@ -229,6 +251,11 @@ public class StrategyUtil {
         return status.equals("OPEN") ||
                 status.equals("TRIGGER PENDING") ||
                 status.equals("AMO REQ RECEIVED");
+    }
+    public static boolean isIndexOrIndexFnoSymbol(String name) {
+        return name.contains("NIFTY") ||
+                name.contains("SENSEX") ||
+                name.contains("BANKEX");
     }
 
     private static byte[] asByteArray(UUID uuid) {
