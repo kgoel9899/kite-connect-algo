@@ -2,9 +2,11 @@ package com.example.kite_connect_test.model;
 
 import lombok.AllArgsConstructor;
 import lombok.Data;
+import lombok.ToString;
 
 @AllArgsConstructor
 @Data
+@ToString
 public class MyOHLC {
     double open;
     double high;

@@ -216,8 +216,8 @@ public class StrategyUtil {
         tickerManager.subscribeTokenQuote(ceToks, false);
         tickerManager.subscribeTokenQuote(peToks, false);
         sleepForNms(10000); // 10 seconds
-        tickerManager.unsubscribeToken(ceToks);
-        tickerManager.unsubscribeToken(peToks);
+        tickerManager.unsubscribeToken(ceToks, true);
+        tickerManager.unsubscribeToken(peToks, true);
         int index = -1;
         double diff = Double.MAX_VALUE;
         for(int i=0;i<ceToks.size();i++) {

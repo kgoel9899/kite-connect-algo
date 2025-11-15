@@ -97,7 +97,7 @@ public class TickerManager {
             if(!toUpdateTokens.isEmpty()) {
                 logger.info("Modified {} number of tokens ticks from modeQuote to modeLTP", toUpdateTokens.size());
                 toUpdateTokens.forEach(quoteTokens::remove);
-                unsubscribeToken(toUpdateTokens);
+                unsubscribeToken(toUpdateTokens, false);
                 subscribeToken(toUpdateTokens);
             }
             for (TickListener listener : listeners) {
@@ -146,17 +146,6 @@ public class TickerManager {
         });
     }
 
-    public void subscribeToken(long token) {
-        if (subscribedTokens.add(token)) {
-            ArrayList<Long> tok = new ArrayList<>(List.of(token));
-            if(!latestTicks.containsKey(token)) {
-                latestTicks.put(token, new MyOHLC());
-            }
-            ticker.subscribe(tok);
-            ticker.setMode(tok, KiteTicker.modeLTP);
-        }
-    }
-
     public void subscribeToken(ArrayList<Long> tokens) {
         // Filter only tokens not yet subscribed
         ArrayList<Long> newTokens = tokens.stream()
@@ -184,18 +173,17 @@ public class TickerManager {
         }
     }
 
-    public void unsubscribeToken(long token) {
-        unsubscribeToken(new ArrayList<>(List.of(token)));
+    public void unsubscribeToken(long token, boolean should_remove_old_tick) {
+        unsubscribeToken(new ArrayList<>(List.of(token)), should_remove_old_tick);
     }
 
-    public void unsubscribeToken(ArrayList<Long> tokens) {
-        ArrayList<Long> unsubToks = new ArrayList<>();
+    public void unsubscribeToken(ArrayList<Long> tokens, boolean should_remove_old_tick) {
         tokens.forEach(token -> {
-            if(subscribedTokens.remove(token)) {
+            if(subscribedTokens.remove(token) && should_remove_old_tick) {
                 latestTicks.remove(token);
             }
         });
-        ticker.unsubscribe(unsubToks);
+        ticker.unsubscribe(tokens);
     }
 
     public void addListener(TickListener listener) {

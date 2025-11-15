@@ -604,7 +604,7 @@ public class NiftyStrategyService implements TickListener {
                     unsubToks.add(leg.getInsToken());
                 }
             }
-            tickerManager.unsubscribeToken(unsubToks);
+            tickerManager.unsubscribeToken(unsubToks, true);
             activeTrades.remove(tradeId);
             logger.info("Trade {} successfully deleted and removed from the DB.", tradeId);
         }
@@ -623,7 +623,7 @@ public class NiftyStrategyService implements TickListener {
         if (!open) {
             trade.setExitTimestamp(StrategyUtil.getTimestamp());
         }
-        tickerManager.unsubscribeToken(leg.getInsToken());
+        tickerManager.unsubscribeToken(leg.getInsToken(), true);
         saveTrade(trade);
         if(!open) {
             activeTrades.remove(trade.getTradeId());
@@ -884,7 +884,7 @@ public class NiftyStrategyService implements TickListener {
                 if(!exchange.equals("NFO") && !exchange.equals("BFO")) continue;
                 if(netQty >= 0) continue; // = 0 to take care already exited trades (where buy qty == sell qty)
                 String orderId = StrategyUtil.placeRealLimitOrder(exchange, tradingSymbol,
-                        true, pos.product.equals("MIS"),0.1, Math.abs(netQty), kiteConnect);
+                        true, pos.product.equals("MIS"), 0.1, Math.abs(netQty), kiteConnect);
                 if(!orderId.isEmpty()) {
                     logger.info("Successfully placed buy limit order for the trade {}.", tradingSymbol);
                 }
@@ -1059,8 +1059,10 @@ public class NiftyStrategyService implements TickListener {
             if (!fnoStockThreePDone.contains(key)) {
                 if (high > close * 1.03) {
                     tradeInst = StrategyUtil.findSpecificInstrument(nameToOptions.get(StrategyUtil.removeExchange(inst.tradingsymbol)), close * 1.03, "CE");
+                    if(tradeInst == null) logger.warn("Trade instrument for option strategy of {} came out to be null. HLC = {}, {}, {}", key, high, low, close);
                 } else if (low < close * 0.97) {
                     tradeInst = StrategyUtil.findSpecificInstrument(nameToOptions.get(StrategyUtil.removeExchange(inst.tradingsymbol)), close * 0.97, "PE");
+                    if(tradeInst == null) logger.warn("Trade instrument for option strategy of {} came out to be null. HLC = {}, {}, {}", key, high, low, close);
                 }
                 if (tradeInst != null) {
                     fnoStockTwoPDone.add(key);
@@ -1070,8 +1072,10 @@ public class NiftyStrategyService implements TickListener {
             if (!fnoStockTwoPDone.contains(key)) {
                 if (high > close * 1.02) {
                     tradeInst = StrategyUtil.findSpecificInstrument(nameToOptions.get(StrategyUtil.removeExchange(inst.tradingsymbol)), close * 1.02, "CE");
+                    if(tradeInst == null) logger.warn("Trade instrument for option strategy of {} came out to be null. HLC = {}, {}, {}", key, high, low, close);
                 } else if (low < close * 0.98) {
                     tradeInst = StrategyUtil.findSpecificInstrument(nameToOptions.get(StrategyUtil.removeExchange(inst.tradingsymbol)), close * 0.98, "PE");
+                    if(tradeInst == null) logger.warn("Trade instrument for option strategy of {} came out to be null. HLC = {}, {}, {}", key, high, low, close);
                 }
                 if (tradeInst != null) {
                     fnoStockTwoPDone.add(key);
