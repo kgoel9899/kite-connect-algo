@@ -1,5 +1,6 @@
 package com.example.kite_connect_test.controller;
 
+import com.example.kite_connect_test.dto.ClientTradeUpdateDto;
 import com.example.kite_connect_test.websocket.publisher.AuthWebSocketPublisher;
 import com.example.kite_connect_test.service.NiftyStrategyService;
 import com.example.kite_connect_test.dto.ClientTradeDto;
@@ -100,6 +101,18 @@ public class KiteController {
         }
     }
 
+    @PostMapping("/update-trade/{tradeId}")
+    public ResponseEntity<?> updateTrade(
+            @PathVariable String tradeId,
+            @RequestBody ClientTradeUpdateDto payload
+    ) {
+        if(strategyService.updateTradeFields(tradeId, payload)) {
+            return ResponseEntity.ok(Map.of("status", "updated"));
+        } else {
+            return ResponseEntity.status(HttpStatus.BAD_REQUEST).body("Failed to update trade");
+        }
+    }
+
     @MessageMapping("/client-ready")
     public void clientReady() {
         authWebSocketPublisher.notifyAuthStatus(authenticated);
@@ -108,12 +121,7 @@ public class KiteController {
 
     @GetMapping("/trades")
     public List<ServerTradeDto> getAllTrades() {
-         return strategyService.getAllTrades(false);
-    }
-
-    @GetMapping("/refreshDbTrades")
-    public List<ServerTradeDto> getAllTradesRefreshed() {
-        return strategyService.getAllTrades(true);
+         return strategyService.getAllTrades();
     }
 
     @PostMapping("/exit-all-trades")

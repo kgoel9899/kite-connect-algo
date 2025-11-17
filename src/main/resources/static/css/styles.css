@@ -201,3 +201,50 @@ button:disabled {
     width: 60px;
     text-align: center;
 }
+
+.actions-editor {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    align-items: flex-start;
+}
+
+.action-field {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+}
+
+.action-label {
+    font-size: 12px;
+    margin-right: 6px;
+    min-width: 80px;
+    text-align: left;
+}
+
+.action-input {
+    width: 110px;
+    padding: 4px 6px;
+    border: 1px solid #ccc;
+    border-radius: 4px;
+}
+
+.quick-actions {
+    display: flex;
+    gap: 6px;
+    margin-bottom: 8px;
+}
+
+.btn-row {
+    margin-top: 6px;
+    display: flex;
+    align-items:
+    center; gap: 8px;
+}
+
+.trade-save-status {
+    font-size: 13px;
+    color: #444;
+    margin-left: 6px;
+    min-width: 36px;
+}

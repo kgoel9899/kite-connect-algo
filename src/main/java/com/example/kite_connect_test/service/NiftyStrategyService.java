@@ -1,10 +1,7 @@
 package com.example.kite_connect_test.service;
 
 import com.example.kite_connect_test.config.AppConstants;
-import com.example.kite_connect_test.dto.ClientTradeDto;
-import com.example.kite_connect_test.dto.ClientLegDto;
-import com.example.kite_connect_test.dto.ServerLegDto;
-import com.example.kite_connect_test.dto.ServerTradeDto;
+import com.example.kite_connect_test.dto.*;
 import com.example.kite_connect_test.model.CandleOHLC;
 import com.example.kite_connect_test.model.LegItem;
 import com.example.kite_connect_test.model.TradeItem;
@@ -587,6 +584,29 @@ public class NiftyStrategyService implements TickListener {
             return false;
         }
         activeTrades.remove(trade.getTradeId());
+        return true;
+    }
+
+    public boolean updateTradeFields(String tradeId, ClientTradeUpdateDto payload) {
+        TradeItem trade = activeTrades.get(tradeId);
+        if(trade == null) {
+            logger.warn("Requested to update trade {} fields, but the trade is not running.", tradeId);
+            return false;
+        }
+        if (payload.getTakeProfitRupees() != null) {
+            trade.setTakeProfitRupees(payload.getTakeProfitRupees());
+        }
+        if (payload.getStopLossRupees() != null) {
+            trade.setStopLossRupees(payload.getStopLossRupees());
+        }
+        if (payload.getTrailProfitRupees() != null) {
+            trade.setTrailProfitRupees(payload.getTrailProfitRupees());
+        }
+        if (payload.getTrailSlRupees() != null) {
+            trade.setTrailSlRupees(payload.getTrailSlRupees());
+        }
+        logger.info("Updated trade {} field values manually set by the user.", tradeId);
+        saveTrade(trade);
         return true;
     }
 
@@ -1292,12 +1312,8 @@ public class NiftyStrategyService implements TickListener {
         }
     }
 
-    public List<ServerTradeDto> getAllTrades(boolean shouldClear) {
-        // TODO there is a race condition between trade getting saved in DB and me clicking refresh trade table button in the UI
-        // TODO dynamodb scan is eventually consistent and not strongly consistent
-        if(shouldClear || activeTrades.isEmpty()) {
-            if(shouldClear) logger.info("Refreshing entire trade table by fetching the data from DB again. (Possibly used because some field was manually changed in the DB.)");
-            activeTrades.clear();
+    public List<ServerTradeDto> getAllTrades() {
+        if(activeTrades.isEmpty()) {
             List<TradeItem> trades = dynamoDbService.getAllTrades();
             for (TradeItem trade : trades) {
                 activeTrades.put(trade.getTradeId(), trade);
@@ -1344,9 +1360,10 @@ public class NiftyStrategyService implements TickListener {
 //    @Scheduled(cron = "0/15 15-59 9 * * MON-FRI", zone = "Asia/Kolkata")
 //    @Scheduled(cron = "0/15 * 10-15 * * MON-FRI", zone = "Asia/Kolkata")
     private void candleSimulator() {
-        for(Instrument inst : fnoStocksInsts) {
+        for (Instrument inst : fnoStocksInsts) {
             CandleOHLC candle = candleService.getLastNSeconds(inst.instrument_token, 15);
-            if(candle != null && candle.getHigh() == candle.getLow()) logger.info("{} -> {}", inst.tradingsymbol, candle);
+            if (candle != null && candle.getHigh() == candle.getLow())
+                logger.info("{} -> {}", inst.tradingsymbol, candle);
         }
     }
 }

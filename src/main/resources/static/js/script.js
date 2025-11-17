@@ -318,7 +318,7 @@ function connectWebSocket() {
 
     stompClient.subscribe('/topic/trades', (message) => {
       const trade = JSON.parse(message.body);
-      updateTradeTable(trade);
+      updateTradePnl(trade);
     });
 
     stompClient.subscribe('/topic/live-index-quotes', (message) => {
@@ -344,6 +344,152 @@ function connectWebSocket() {
 
     stompClient.send("/app/client-ready", {}, {});
   });
+}
+
+function renderTradeActions(trade) {
+  // prefer dedicated actions cell
+  const actionsCell = document.querySelector(`#trade-${trade.tradeId} td:last-child`);
+  if (!actionsCell) return;
+
+  actionsCell.innerHTML = '';
+
+  function makeField(labelText, value) {
+    const row = document.createElement('div');
+    row.className = 'action-field';
+
+    const label = document.createElement('label');
+    label.className = 'action-label';
+    label.textContent = labelText;
+
+    const input = document.createElement('input');
+    input.type = 'number';
+    input.className = 'action-input';
+    input.value = (value === null || value === undefined) ? '' : value;
+
+    row.appendChild(label);
+    row.appendChild(input);
+    return { row, input };
+  }
+
+  const takeProfit = makeField('TP ₹', trade.takeProfitRupees);
+  const stopLoss   = makeField('SL ₹', trade.stopLossRupees);
+  const trailProfit= makeField('Trail Every ₹', trade.trailProfitRupees);
+  const trailSl    = makeField('Trail SL ₹', trade.trailSlRupees);
+
+  const wrapper = document.createElement('div');
+  wrapper.className = 'actions-editor';
+  wrapper.appendChild(takeProfit.row);
+  wrapper.appendChild(stopLoss.row);
+  wrapper.appendChild(trailProfit.row);
+  wrapper.appendChild(trailSl.row);
+
+  // quick action buttons (Exit/Delete)
+  const quickActions = document.createElement('div');
+  quickActions.className = 'quick-actions';
+
+  const exitBtn = document.createElement('button');
+  exitBtn.textContent = "❌";
+  exitBtn.addEventListener('click', () => {
+    exitTrade(trade.tradeId);
+  });
+
+  const deleteBtn = document.createElement('button');
+  deleteBtn.textContent = "🗑️";
+  deleteBtn.addEventListener('click', () => {
+    deleteTrade(trade.tradeId);
+  });
+
+  quickActions.appendChild(exitBtn);
+  quickActions.appendChild(deleteBtn);
+  wrapper.insertBefore(quickActions, wrapper.firstChild);
+
+  // Save + Cancel buttons
+  const btnRow = document.createElement('div');
+  btnRow.className = 'btn-row';
+
+  const saveBtn = document.createElement('button');
+  saveBtn.className = 'save-trade-btn';
+  saveBtn.textContent = 'Save';
+
+  const cancelBtn = document.createElement('button');
+  cancelBtn.className = 'cancel-trade-btn';
+  cancelBtn.textContent = 'Cancel';
+
+  const statusSpan = document.createElement('span');
+  statusSpan.className = 'trade-save-status';
+
+  btnRow.appendChild(saveBtn);
+  btnRow.appendChild(cancelBtn);
+  btnRow.appendChild(statusSpan);
+  wrapper.appendChild(btnRow);
+
+  actionsCell.appendChild(wrapper);
+
+  function readNum(inp) {
+    return parseFloat(inp.value);
+  }
+
+  // Save handler
+  saveBtn.addEventListener('click', async () => {
+    saveBtn.disabled = true;
+
+    const requestPayload = {
+      takeProfitRupees: readNum(takeProfit.input),
+      stopLossRupees:   readNum(stopLoss.input),
+      trailProfitRupees: readNum(trailProfit.input),
+      trailSlRupees:    readNum(trailSl.input)
+    };
+
+    try {
+      const resp = await fetch(`/api/strategy/update-trade/${encodeURIComponent(trade.tradeId)}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(requestPayload)
+      });
+
+      if (!resp.ok) {
+        const txt = await resp.text().catch(() => resp.statusText || 'Unknown error');
+        throw new Error(txt || `HTTP ${resp.status}`);
+      }
+
+      statusSpan.textContent = "Saved";
+      setTimeout(() => statusSpan.textContent = "", 2000);
+    } catch (err) {
+      statusSpan.textContent = 'Error';
+    } finally {
+      saveBtn.disabled = false;
+    }
+  });
+
+  // Cancel handler -> re-fetch trade and re-render
+  cancelBtn.addEventListener('click', () => {
+    refreshTrade(trade.tradeId);
+  });
+}
+
+
+function updateTradePnl(trade) {
+  const rowId = `trade-${trade.tradeId}`;
+  const row = document.getElementById(rowId);
+  if (!row) return; // Row not yet created
+
+  const pnlCell = row.querySelector(".pnl-cell");
+  if (!pnlCell) return;
+
+  const pnlClass =
+    trade.pnl > 0 ? "pnl-positive" :
+    trade.pnl < 0 ? "pnl-negative" :
+    "pnl-neutral";
+
+  pnlCell.classList.remove("pnl-positive", "pnl-negative", "pnl-neutral");
+  pnlCell.classList.add(pnlClass);
+  const refreshIcon = pnlCell.querySelector(".refresh-icon");
+  pnlCell.innerHTML = `
+    ₹ ${trade.pnl?.toFixed(2) ?? '0.00'}
+  `;
+  if (refreshIcon) {
+    pnlCell.appendChild(refreshIcon);
+  }
 }
 
 function updateTradeTable(trade) {
@@ -372,10 +518,7 @@ function updateTradeTable(trade) {
       ₹ ${trade.pnl?.toFixed(2) ?? '0.00'}
       <span class="refresh-icon" onclick="refreshTrade('${trade.tradeId}')" title="Refresh PnL">🔄</span>
     </td>
-    <td>
-      <button onclick="exitTrade('${trade.tradeId}')">❌</button>
-      <button onclick="deleteTrade('${trade.tradeId}')">🗑️</button>
-    </td>
+    <td></td>
   `;
 
   if (row) {
@@ -386,6 +529,7 @@ function updateTradeTable(trade) {
     row.innerHTML = newRowContent;
     document.querySelector("#tradeLog tbody").prepend(row);
   }
+  renderTradeActions(trade);
 }
 
 function refreshTrade(tradeId) {
@@ -468,23 +612,6 @@ async function updateData() {
     trades.forEach(updateTradeTable);
   } catch (err) {
   }
-}
-
-function refreshAllTrades() {
-  fetch('/api/strategy/refreshDbTrades')
-    .then(res => {
-      if (!res.ok) {
-        alert("Failed to fetch trades from DB.");
-        throw new Error(`HTTP ${res.status}`);
-      }
-      return res.json();
-    })
-    .then(trades => {
-      trades.forEach(updateTradeTable);
-    })
-    .catch(err => {
-      alert("Error refreshing trades.");
-    });
 }
 
 function closeAllTrades() {
