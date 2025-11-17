@@ -533,6 +533,12 @@ public class NiftyStrategyService implements TickListener {
         }
     }
 
+    private void setMaxLossProfit(TradeItem trade) {
+        double pnl = calculateTradePnl(trade);
+        trade.setMaxLoss(Math.min(trade.getMaxLoss(), pnl));
+        trade.setMaxProfit(Math.max(trade.getMaxProfit(), pnl));
+    }
+
     public boolean exitAllTrades() {
         boolean bad = false;
         for(TradeItem trade : activeTrades.values()) {
@@ -583,6 +589,8 @@ public class NiftyStrategyService implements TickListener {
             logger.error("Trade {} could not be exited completely as one of its legs could not be exited.", trade.getTradeId());
             return false;
         }
+        setMaxLossProfit(trade);
+        saveTrade(trade);
         activeTrades.remove(trade.getTradeId());
         return true;
     }
@@ -697,6 +705,7 @@ public class NiftyStrategyService implements TickListener {
         if(suppressSlCheck.get()) {
             return;
         }
+        setMaxLossProfit(trade);
         if(trade.getTakeProfitRupees() != null) {
             double pnl = calculateTradePnl(trade);
             if(pnl >= trade.getTakeProfitRupees()) {

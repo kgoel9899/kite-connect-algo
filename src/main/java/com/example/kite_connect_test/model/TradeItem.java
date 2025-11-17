@@ -24,6 +24,8 @@ public class TradeItem {
     private Double stopLossRupees;
     private Double trailProfitRupees;
     private Double trailSlRupees;
+    private Double maxLoss = (double) Integer.MAX_VALUE;
+    private Double maxProfit = (double) Integer.MIN_VALUE;
 
     private List<LegItem> legs = new ArrayList<>();
 
