@@ -884,7 +884,7 @@ public class NiftyStrategyService implements TickListener {
                 if(!exchange.equals("NFO") && !exchange.equals("BFO")) continue;
                 if(netQty >= 0) continue; // = 0 to take care already exited trades (where buy qty == sell qty)
                 String orderId = StrategyUtil.placeRealLimitOrder(exchange, tradingSymbol,
-                        true, pos.product.equals("MIS"), 0.1, Math.abs(netQty), kiteConnect);
+                        true, pos.product.equals("MIS"), 0.15, Math.abs(netQty), kiteConnect);
                 if(!orderId.isEmpty()) {
                     logger.info("Successfully placed buy limit order for the trade {}.", tradingSymbol);
                 }
