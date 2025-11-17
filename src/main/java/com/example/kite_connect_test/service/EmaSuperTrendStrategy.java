@@ -21,7 +21,7 @@ public class EmaSuperTrendStrategy {
 
     private boolean crossedUp = false;
     private boolean crossedDown = false;
-    private boolean emaSellOnPaper = false;
+    private boolean emaSellOnPaper = true;
     private int times = 0;
     private TradingSignal runningTrade = TradingSignal.NONE;
     private String ongoingTrade = "";
@@ -250,7 +250,6 @@ public class EmaSuperTrendStrategy {
             trade.setStopLossRupees(-3800.0); // just in case, SL trigger + limit price does not get executed.
         } else {
             trade.setReal(false);
-            trade.setStopLossRupees(-3375.0); // 45 points SL
         }
         trade.setStraddle(false);
         List<LegItem> legs = new ArrayList<>();
