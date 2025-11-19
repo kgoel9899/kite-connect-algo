@@ -1069,9 +1069,9 @@ public class NiftyStrategyService implements TickListener {
     }
 
     // 9:30 to 14:30
-    @Scheduled(cron = "1 30-59 9 * * *", zone = "Asia/Kolkata")
-    @Scheduled(cron = "1 * 10-13 * * *", zone = "Asia/Kolkata")
-    @Scheduled(cron = "1 0-30 14 * * *", zone = "Asia/Kolkata")
+//    @Scheduled(cron = "1 30-59 9 * * *", zone = "Asia/Kolkata")
+//    @Scheduled(cron = "1 * 10-13 * * *", zone = "Asia/Kolkata")
+//    @Scheduled(cron = "1 0-30 14 * * *", zone = "Asia/Kolkata")
     public void executeNumericalStrategyTrades() {
         if (!numericalDataInitialized) {
             return;
@@ -1346,7 +1346,12 @@ public class NiftyStrategyService implements TickListener {
                 trade.getEntryTimestamp(),
                 trade.getExitTimestamp(),
                 legDtos,
-                calculateTradePnl(trade)
+                calculateTradePnl(trade),
+                trade.getReal(),
+                trade.getTakeProfitRupees(),
+                trade.getStopLossRupees(),
+                trade.getTrailProfitRupees(),
+                trade.getTrailSlRupees()
         );
     }
 

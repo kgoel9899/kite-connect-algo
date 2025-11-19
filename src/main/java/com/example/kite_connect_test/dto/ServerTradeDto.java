@@ -15,4 +15,9 @@ public class ServerTradeDto {
     public String exitTimestamp;
     public List<ServerLegDto> legs;
     public Double pnl;
+    private Boolean real;
+    private Double takeProfitRupees;
+    private Double stopLossRupees;
+    private Double trailProfitRupees;
+    private Double trailSlRupees;
 }

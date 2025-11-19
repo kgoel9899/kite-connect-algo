@@ -44,28 +44,42 @@ public class TickerManager {
             if (!initialized) {
                 initialized = true;
                 LocalTime now = LocalTime.now(ZoneId.of("Asia/Kolkata"));
-                LocalTime startTime = LocalTime.of(9, 29);
+                LocalTime startTime = LocalTime.of(9, 15, 10);
                 if (now.isBefore(startTime)) {
-                    // Schedule to run at 9:30
+                    // Schedule to run at 9:15:10
                     long delayMillis = Duration.between(now, startTime).toMillis();
                     ScheduledExecutorService scheduler = Executors.newSingleThreadScheduledExecutor();
                     scheduler.schedule(() -> {
                         for (TickListener listener : listeners) {
-                            listener.initNumericalStrategyData();
+                            listener.placeBuyOrdersForSoldStockOptions();
                         }
                         scheduler.shutdown();
                     }, delayMillis, TimeUnit.MILLISECONDS);
                 } else {
                     for (TickListener listener : listeners) {
-                        listener.initNumericalStrategyData();
+                        listener.placeBuyOrdersForSoldStockOptions();
                     }
                 }
+//                LocalTime now = LocalTime.now(ZoneId.of("Asia/Kolkata"));
+//                LocalTime startTime = LocalTime.of(9, 29);
+//                if (now.isBefore(startTime)) {
+//                    // Schedule to run at 9:30
+//                    long delayMillis = Duration.between(now, startTime).toMillis();
+//                    ScheduledExecutorService scheduler = Executors.newSingleThreadScheduledExecutor();
+//                    scheduler.schedule(() -> {
+//                        for (TickListener listener : listeners) {
+//                            listener.initNumericalStrategyData();
+//                        }
+//                        scheduler.shutdown();
+//                    }, delayMillis, TimeUnit.MILLISECONDS);
+//                } else {
+//                    for (TickListener listener : listeners) {
+//                        listener.initNumericalStrategyData();
+//                    }
+//                }
                 for (TickListener listener : listeners) {
                     listener.initEmaCrossoverData();
-                }
-                for (TickListener listener : listeners) {
                     listener.subscribeIndices();
-                    listener.placeBuyOrdersForSoldStockOptions();
                 }
             }
         });
@@ -106,7 +120,6 @@ public class TickerManager {
         });
 
         ticker.setOnOrderUpdateListener(order -> {
-            logger.info("Order update received: {} - Status: {}", order.orderId, order.status);
             orderUpdates.offer(order);
         });
 

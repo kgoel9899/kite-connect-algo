@@ -347,7 +347,6 @@ function connectWebSocket() {
 }
 
 function renderTradeActions(trade) {
-  // prefer dedicated actions cell
   const actionsCell = document.querySelector(`#trade-${trade.tradeId} td:last-child`);
   if (!actionsCell) return;
 
@@ -364,26 +363,14 @@ function renderTradeActions(trade) {
     const input = document.createElement('input');
     input.type = 'number';
     input.className = 'action-input';
-    input.value = (value === null || value === undefined) ? '' : value;
+    // keep empty string for null/undefined, otherwise show the actual value (so 0 is visible)
+    input.value = (value === null || value === undefined) ? '' : String(value);
 
     row.appendChild(label);
     row.appendChild(input);
     return { row, input };
   }
 
-  const takeProfit = makeField('TP ₹', trade.takeProfitRupees);
-  const stopLoss   = makeField('SL ₹', trade.stopLossRupees);
-  const trailProfit= makeField('Trail Every ₹', trade.trailProfitRupees);
-  const trailSl    = makeField('Trail SL ₹', trade.trailSlRupees);
-
-  const wrapper = document.createElement('div');
-  wrapper.className = 'actions-editor';
-  wrapper.appendChild(takeProfit.row);
-  wrapper.appendChild(stopLoss.row);
-  wrapper.appendChild(trailProfit.row);
-  wrapper.appendChild(trailSl.row);
-
-  // quick action buttons (Exit/Delete)
   const quickActions = document.createElement('div');
   quickActions.className = 'quick-actions';
 
@@ -401,7 +388,27 @@ function renderTradeActions(trade) {
 
   quickActions.appendChild(exitBtn);
   quickActions.appendChild(deleteBtn);
-  wrapper.insertBefore(quickActions, wrapper.firstChild);
+
+  // append quick actions first
+  actionsCell.appendChild(quickActions);
+
+  // if this is NOT a real trade, stop here (only exit/delete visible)
+  if (!trade.real) {
+    return;
+  }
+
+  // Otherwise render the full editor
+  const takeProfit = makeField('TP ₹', trade.takeProfitRupees);
+  const stopLoss   = makeField('SL ₹', trade.stopLossRupees);
+  const trailProfit= makeField('Trail Every ₹', trade.trailProfitRupees);
+  const trailSl    = makeField('Trail SL ₹', trade.trailSlRupees);
+
+  const wrapper = document.createElement('div');
+  wrapper.className = 'actions-editor';
+  wrapper.appendChild(takeProfit.row);
+  wrapper.appendChild(stopLoss.row);
+  wrapper.appendChild(trailProfit.row);
+  wrapper.appendChild(trailSl.row);
 
   // Save + Cancel buttons
   const btnRow = document.createElement('div');
@@ -432,12 +439,13 @@ function renderTradeActions(trade) {
   // Save handler
   saveBtn.addEventListener('click', async () => {
     saveBtn.disabled = true;
+    statusSpan.textContent = '';
 
     const requestPayload = {
-      takeProfitRupees: readNum(takeProfit.input),
-      stopLossRupees:   readNum(stopLoss.input),
+      takeProfitRupees:  readNum(takeProfit.input),
+      stopLossRupees:    readNum(stopLoss.input),
       trailProfitRupees: readNum(trailProfit.input),
-      trailSlRupees:    readNum(trailSl.input)
+      trailSlRupees:     readNum(trailSl.input)
     };
 
     try {
@@ -454,6 +462,8 @@ function renderTradeActions(trade) {
 
       statusSpan.textContent = "Saved";
       setTimeout(() => statusSpan.textContent = "", 2000);
+      // optionally re-fetch / re-render trade to reflect server-side stored values:
+      refreshTrade(trade.tradeId);
     } catch (err) {
       statusSpan.textContent = 'Error';
     } finally {
@@ -466,7 +476,6 @@ function renderTradeActions(trade) {
     refreshTrade(trade.tradeId);
   });
 }
-
 
 function updateTradePnl(trade) {
   const rowId = `trade-${trade.tradeId}`;
