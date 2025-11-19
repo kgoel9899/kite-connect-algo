@@ -464,7 +464,6 @@ function renderTradeActions(trade) {
 
       statusSpan.textContent = "Saved";
       setTimeout(() => statusSpan.textContent = "", 2000);
-      // optionally re-fetch / re-render trade to reflect server-side stored values:
       refreshTrade(trade.tradeId);
     } catch (err) {
       statusSpan.textContent = 'Error';
