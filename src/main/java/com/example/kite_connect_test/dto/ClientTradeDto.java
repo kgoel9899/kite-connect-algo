@@ -15,6 +15,7 @@ public class ClientTradeDto {
     private boolean real;
     private boolean intraday;
     private boolean straddle;
+    private boolean strangle;
     private Double takeProfitRupees;
     private Double stopLossRupees; // Optional trade-level SL
     private Double trailProfitRupees;

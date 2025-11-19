@@ -147,6 +147,7 @@ function submitTrade(isReal) {
   const index = document.getElementById('indexSelect').value;
   const isIntraday = document.getElementById('intradayCheckbox').checked;
   const isStraddle = document.getElementById('straddleCheckbox').checked;
+  const isStrangle = document.getElementById('strangleCheckbox').checked;
   const tradeTpValue = document.getElementById('tradeTP').value.trim();
   let tradeTakeProfitRupees = null;
   if (tradeTpValue !== "") {
@@ -196,6 +197,7 @@ function submitTrade(isReal) {
     real: isReal,
     intraday: isIntraday,
     straddle: isStraddle,
+    strangle: isStrangle,
     takeProfitRupees: tradeTakeProfitRupees,
     stopLossRupees: tradeStopLossRupees,
     trailProfitRupees: tradeTrailProfitRupees,

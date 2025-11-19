@@ -300,9 +300,13 @@ public class NiftyStrategyService implements TickListener {
             trade.setTradeId(StrategyUtil.generateShortUuid());
             trade.setIntraday(request.isIntraday());
             trade.setStraddle(request.isStraddle());
+            trade.setStrangle(request.isStrangle());
             trade.setReal(request.isReal());
             if (request.getTakeProfitRupees() != null) trade.setTakeProfitRupees(request.getTakeProfitRupees());
-            if (request.getStopLossRupees() != null) trade.setStopLossRupees(-request.getStopLossRupees());
+            if (request.getStopLossRupees() != null) {
+                trade.setInitialSLRupees(-request.getStopLossRupees());
+                trade.setStopLossRupees(-request.getStopLossRupees());
+            }
             trade.setTrailProfitRupees(request.getTrailProfitRupees());
             trade.setTrailSlRupees(request.getTrailSlRupees());
             ArrayList<Long> straddleTokens = new ArrayList<>();
@@ -375,6 +379,8 @@ public class NiftyStrategyService implements TickListener {
             trade.setIntraday(true);
             trade.setReal(true);
             trade.setStraddle(true);
+            trade.setStrangle(false);
+            trade.setInitialSLRupees(-950.0 * lots);
             trade.setStopLossRupees(-950.0 * lots); // max loss
             trade.setTakeProfitRupees(1000.0 * lots);
             trade.setTrailProfitRupees(700.0 * lots);
@@ -595,6 +601,31 @@ public class NiftyStrategyService implements TickListener {
         return true;
     }
 
+    public void exitLegOfStrangleTrade(TradeItem trade) {
+        List<LegItem> tradeLegs = trade.getLegs();
+        double maxLoss = 1000000000;
+        int ind = -1;
+        for(int i=0;i<tradeLegs.size();i++) {
+            LegItem leg = tradeLegs.get(i);
+            if(leg.getExitPrice() != null) continue;
+            double legPnl = calculateLegPnl(leg);
+            if(legPnl < maxLoss) {
+                ind = i;
+                maxLoss = legPnl;
+            }
+            maxLoss = Math.min(maxLoss, legPnl);
+        }
+        String tradeId = trade.getTradeId();
+        if(ind == -1) {
+            logger.error("There is no active leg of the strangle trade {}, impossible DEBUGG", tradeId);
+            return;
+        }
+        exitLeg(tradeId, ind);
+        trade.setStopLossRupees(trade.getPnl() + trade.getInitialSLRupees() * 0.6);
+        saveTrade(trade);
+        logger.info("Exited a leg for the strangle trade {}", tradeId);
+    }
+
     public boolean updateTradeFields(String tradeId, ClientTradeUpdateDto payload) {
         TradeItem trade = activeTrades.get(tradeId);
         if(trade == null) {
@@ -753,7 +784,11 @@ public class NiftyStrategyService implements TickListener {
         }
         if(trade.getStopLossRupees() != null && totalPnl <= trade.getStopLossRupees()) {
             logger.info("Trade pnl is: {}, stoploss of Rs. {} hit for the trade {}", totalPnl, trade.getStopLossRupees(), trade.getTradeId());
-            exitTrade(trade);
+            if(trade.getStrangle()) {
+                exitLegOfStrangleTrade(trade);
+            } else {
+                exitTrade(trade);
+            }
             shouldSaveTrade = false; // trailing thing would also get set here
         }
         if(shouldSaveTrade) {
@@ -1128,6 +1163,8 @@ public class NiftyStrategyService implements TickListener {
                 trade.setIntraday(true);
                 trade.setReal(false);
                 trade.setStraddle(false);
+                trade.setStrangle(false);
+                trade.setInitialSLRupees(-slAmt);
                 trade.setStopLossRupees(-slAmt);
                 trade.setTrailProfitRupees(tpAmt);
                 trade.setTrailSlRupees(slAmt);
@@ -1198,6 +1235,8 @@ public class NiftyStrategyService implements TickListener {
             trade.setIntraday(true);
             trade.setReal(false);
             trade.setStraddle(false);
+            trade.setStrangle(false);
+            trade.setInitialSLRupees(-tenPSl);
             trade.setStopLossRupees(-tenPSl);
             trade.setTrailProfitRupees(twentyPTp);
             trade.setTrailSlRupees(tenPSl);
@@ -1250,6 +1289,8 @@ public class NiftyStrategyService implements TickListener {
                 trade.setIntraday(true);
                 trade.setReal(false);
                 trade.setStraddle(false);
+                trade.setStrangle(false);
+                trade.setInitialSLRupees(-slAmt);
                 trade.setStopLossRupees(-slAmt);
                 trade.setTrailProfitRupees(tpAmt);
                 trade.setTrailSlRupees(trailSlAmt);

@@ -20,6 +20,8 @@ public class TradeItem {
     private Boolean real;
     private Boolean intraday;
     private Boolean straddle;
+    private Boolean strangle;
+    private Double initialSLRupees;
     private Double takeProfitRupees;
     private Double stopLossRupees;
     private Double trailProfitRupees;
