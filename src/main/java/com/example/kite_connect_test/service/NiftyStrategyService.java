@@ -602,6 +602,8 @@ public class NiftyStrategyService implements TickListener {
     }
 
     public void exitLegOfStrangleTrade(TradeItem trade) {
+        String tradeId = trade.getTradeId();
+        logger.info("Inside exit strangle leg function for the trade {}", tradeId);
         List<LegItem> tradeLegs = trade.getLegs();
         double maxLoss = 1000000000;
         int ind = -1;
@@ -615,7 +617,6 @@ public class NiftyStrategyService implements TickListener {
             }
             maxLoss = Math.min(maxLoss, legPnl);
         }
-        String tradeId = trade.getTradeId();
         if(ind == -1) {
             logger.error("There is no active leg of the strangle trade {}, impossible DEBUGG", tradeId);
             return;
