@@ -349,7 +349,9 @@ function connectWebSocket() {
 }
 
 function renderTradeActions(trade) {
-  const actionsCell = document.querySelector(`#trade-${trade.tradeId} td:last-child`);
+  const row = document.getElementById(`trade-${trade.tradeId}`);
+  if (!row) return;
+  const actionsCell = row.querySelector('td:last-child');
   if (!actionsCell) return;
 
   actionsCell.innerHTML = '';
