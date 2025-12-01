@@ -302,8 +302,8 @@ public class NiftyStrategyService implements TickListener {
             trade.setStraddle(request.isStraddle());
             trade.setStrangle(request.isStrangle());
             trade.setReal(request.isReal());
-            if (request.getTakeProfitRupees() != null) trade.setTakeProfitRupees(request.getTakeProfitRupees());
-            if (request.getStopLossRupees() != null) {
+            trade.setTakeProfitRupees(request.getTakeProfitRupees());
+            if(request.getStopLossRupees() != null) {
                 trade.setInitialSLRupees(-request.getStopLossRupees());
                 trade.setStopLossRupees(-request.getStopLossRupees());
             }
@@ -326,7 +326,7 @@ public class NiftyStrategyService implements TickListener {
                 leg.setExchange(instrument.exchange);
                 leg.setQty(legDto.getQuantity());
                 leg.setBuysell(legDto.getPosition());
-                if (legDto.getStopLossRupees() != null) leg.setStopLossRupees(-legDto.getStopLossRupees());
+                if(legDto.getStopLossRupees() != null) leg.setStopLossRupees(-legDto.getStopLossRupees());
                 legItems.add(leg);
             }
             trade.setLegs(legItems);
@@ -603,7 +603,6 @@ public class NiftyStrategyService implements TickListener {
 
     public void exitLegOfStrangleTrade(TradeItem trade) {
         String tradeId = trade.getTradeId();
-        logger.info("Inside exit strangle leg function for the trade {}", tradeId);
         List<LegItem> tradeLegs = trade.getLegs();
         double maxLoss = 1000000000;
         int ind = -1;
@@ -621,10 +620,10 @@ public class NiftyStrategyService implements TickListener {
             logger.error("There is no active leg of the strangle trade {}, impossible DEBUGG", tradeId);
             return;
         }
+        double newSL = trade.getPnl() + trade.getInitialSLRupees() * 0.6;
+        trade.setStopLossRupees(newSL);
         exitLeg(tradeId, ind);
-        trade.setStopLossRupees(trade.getPnl() + trade.getInitialSLRupees() * 0.6);
-        saveTrade(trade);
-        logger.info("Exited a leg for the strangle trade {}", tradeId);
+        logger.info("Exited a leg for the strangle trade {} after revising the stoploss to: {}", tradeId, trade.getStopLossRupees());
     }
 
     public boolean updateTradeFields(String tradeId, ClientTradeUpdateDto payload) {
@@ -633,18 +632,11 @@ public class NiftyStrategyService implements TickListener {
             logger.warn("Requested to update trade {} fields, but the trade is not running.", tradeId);
             return false;
         }
-        if (payload.getTakeProfitRupees() != null) {
-            trade.setTakeProfitRupees(payload.getTakeProfitRupees());
-        }
-        if (payload.getStopLossRupees() != null) {
-            trade.setStopLossRupees(payload.getStopLossRupees());
-        }
-        if (payload.getTrailProfitRupees() != null) {
-            trade.setTrailProfitRupees(payload.getTrailProfitRupees());
-        }
-        if (payload.getTrailSlRupees() != null) {
-            trade.setTrailSlRupees(payload.getTrailSlRupees());
-        }
+        trade.setTakeProfitRupees(payload.getTakeProfitRupees());
+        trade.setStopLossRupees(payload.getStopLossRupees());
+        if(trade.getInitialSLRupees() == null) trade.setInitialSLRupees(trade.getStopLossRupees());
+        trade.setTrailProfitRupees(payload.getTrailProfitRupees());
+        trade.setTrailSlRupees(payload.getTrailSlRupees());
         logger.info("Updated trade {} field values manually set by the user.", tradeId);
         saveTrade(trade);
         return true;
