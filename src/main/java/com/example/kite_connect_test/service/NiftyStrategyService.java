@@ -234,7 +234,6 @@ public class NiftyStrategyService implements TickListener {
         OrderParams legOrder = StrategyUtil.mapLegToEntryOrderParams(leg, tradeItem.getIntraday(), isExiting);
         Order response = kiteConnect.placeOrder(legOrder, Constants.VARIETY_REGULAR);
         boolean placed = false;
-        logger.info("Sleeping for 50ms before checking the order history");
         StrategyUtil.sleepForNms(50);
         for (int rep = 0; rep < (isExiting ? 500 : 10); rep++) { // if exiting, try for 100 seconds otherwise 2 seconds
             List<Order> history;
@@ -620,7 +619,7 @@ public class NiftyStrategyService implements TickListener {
             logger.error("There is no active leg of the strangle trade {}, impossible DEBUGG", tradeId);
             return;
         }
-        double newSL = trade.getPnl() + trade.getInitialSLRupees() * 0.6;
+        double newSL = calculateTradePnl(trade) + trade.getInitialSLRupees() * 0.6;
         trade.setStopLossRupees(newSL);
         exitLeg(tradeId, ind);
         logger.info("Exited a leg for the strangle trade {} after revising the stoploss to: {}", tradeId, trade.getStopLossRupees());
