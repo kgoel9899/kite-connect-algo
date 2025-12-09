@@ -55,7 +55,7 @@ public class DynamoDbService {
             tradeTable.deleteItem(key);
             return true;
         } catch (Exception e) {
-            logger.error("Unable to delete the trade {}", e.getStackTrace());
+            logger.error("Unable to delete the trade {}", tradeId, e);
             return false;
         }
     }
