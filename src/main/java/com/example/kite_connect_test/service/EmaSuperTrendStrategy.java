@@ -40,7 +40,7 @@ public class EmaSuperTrendStrategy {
             }
             logger.info("Loaded {} historical candles", closes.size());
         } catch(KiteException | IOException e) {
-            logger.error("Unable to initialize historical candles for EMA crossover strategy {}", e.getStackTrace());
+            logger.error("Unable to initialize historical candles for EMA crossover strategy", e);
         }
     }
 

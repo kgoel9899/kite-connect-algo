@@ -162,9 +162,9 @@ public class NiftyStrategyService implements TickListener {
                 }
                 return; // success, exit method
             } catch (IOException | KiteException e) {
-                logger.error("Unable to add all instruments, attempt no. {} {}", attempt, e.getStackTrace());
+                logger.error("Unable to add all instruments, attempt no. {} ", attempt, e);
                 if (attempt == maxRetries) {
-                    logger.error("All retries failed to add all instruments. {}", e.getStackTrace());
+                    logger.error("All retries failed to add all instruments. ", e);
                     allFnoInstruments.clear();
                 } else {
                     StrategyUtil.sleepForNms(delayMs);
@@ -185,7 +185,7 @@ public class NiftyStrategyService implements TickListener {
             }
             return true;
         } catch (Exception | KiteException e) {
-            logger.error("Unable to set request/access token. {}", e.getStackTrace());
+            logger.error("Unable to set request/access token. ", e);
             return false;
         }
     }
@@ -198,7 +198,7 @@ public class NiftyStrategyService implements TickListener {
             tickerManager.init(kiteConnect);
             return true;
         } catch (Exception | KiteException e) {
-            logger.error("Unable to set request/access token. {}", e.getStackTrace());
+            logger.error("Unable to set request/access token. ", e);
             return false;
         }
     }
@@ -283,7 +283,7 @@ public class NiftyStrategyService implements TickListener {
             tradeItem.setEntryTimestamp(StrategyUtil.getTimestamp());
             saveTrade(tradeItem);
         } catch (Exception | KiteException e) {
-            logger.error("Error executing the last leg. Trade {} not completed, exiting executed legs. {}", tradeItem.getTradeId(), e.getStackTrace());
+            logger.error("Error executing the last leg. Trade {} not completed, exiting executed legs. ", tradeItem.getTradeId(), e);
             exitTrade(tradeItem);
             return false;
         }
@@ -333,7 +333,7 @@ public class NiftyStrategyService implements TickListener {
             if (!executeTrade(trade)) throw new Exception();
             return true;
         } catch (Exception | KiteException e) {
-            logger.error("Failed to execute the trade {}", e.getStackTrace());
+            logger.error("Failed to execute the trade ", e);
             return false;
         }
     }
@@ -412,7 +412,7 @@ public class NiftyStrategyService implements TickListener {
             tickerManager.subscribeTokenQuote(toks, false);
             if(!executeTrade(trade)) throw new Exception();
         } catch (Exception | KiteException e) {
-            logger.error("Unable to sell automatic atm straddle. {}", e.getStackTrace());
+            logger.error("Unable to sell automatic atm straddle. ", e);
         }
     }
 
@@ -472,12 +472,12 @@ public class NiftyStrategyService implements TickListener {
                         kiteConnect.cancelOrder(order.orderId, order.orderVariety);
                         logger.info("Cancelled order: {}", order.orderId);
                     } catch (KiteException | IOException e) {
-                        logger.error("Failed to cancel open order: {} -> {}", order.orderId, e.getStackTrace());
+                        logger.error("Failed to cancel open order: {} -> ", order.orderId, e);
                     }
                 }
             }
         } catch (KiteException | IOException e) {
-            logger.error("Error fetching all the orders: {}", e.getStackTrace());
+            logger.error("Error fetching all the orders: ", e);
         }
     }
 
@@ -696,7 +696,7 @@ public class NiftyStrategyService implements TickListener {
                 placeRealLegOrder(trade, leg, true);
             } catch (Exception | KiteException e) {
                 // ideally should not happen
-                logger.error("DEBUGG IT - Exiting leg {} of trade {} failed {}", leg.getSymbol(), tradeId, e.getStackTrace());
+                logger.error("DEBUGG IT - Exiting leg {} of trade {} failed", leg.getSymbol(), tradeId, e);
                 return false;
             }
             if(leg.getEntryPrice() == null) return true;
@@ -829,7 +829,7 @@ public class NiftyStrategyService implements TickListener {
                 isLtpUpdating.set(false);
             }
         } catch (Exception e) {
-            logger.error("onLtpUpdate failed - {}", e.getStackTrace());
+            logger.error("onLtpUpdate failed ", e);
             isLtpUpdating.set(false); // ensure it resets even on exception
         } finally {
             // only reset if it wasn't already reset on timeout/exception
@@ -946,7 +946,7 @@ public class NiftyStrategyService implements TickListener {
                 }
             }
         } catch (Exception | KiteException e) {
-            logger.error("Unable to fetch live positions. {}", e.getStackTrace());
+            logger.error("Unable to fetch live positions. ", e);
         }
     }
 
@@ -1091,7 +1091,7 @@ public class NiftyStrategyService implements TickListener {
             tickerManager.subscribeTokenQuote(tokensToSubscribe, true);
             numericalDataInitialized = true;
         } catch(Exception e) {
-            logger.error("Error initializing numerical strategy data {}" , e.getStackTrace());
+            logger.error("Error initializing numerical strategy data " , e);
         }
     }
 
