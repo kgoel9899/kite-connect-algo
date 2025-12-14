@@ -696,7 +696,7 @@ public class NiftyStrategyService implements TickListener {
                 placeRealLegOrder(trade, leg, true);
             } catch (Exception | KiteException e) {
                 // ideally should not happen
-                logger.error("DEBUGG IT - Exiting leg {} of trade {} failed", leg.getSymbol(), tradeId, e);
+                logger.error("DEBUGG IT - Exiting leg {} of trade {} failed ", leg.getSymbol(), tradeId, e);
                 return false;
             }
             if(leg.getEntryPrice() == null) return true;
