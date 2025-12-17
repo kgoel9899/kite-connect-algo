@@ -375,6 +375,26 @@ function renderTradeActions(trade) {
     return { row, input };
   }
 
+  function makeCheckbox(labelText, checked) {
+    const row = document.createElement('div');
+    row.className = 'action-field';
+
+    const label = document.createElement('label');
+    label.className = 'action-label';
+
+    const input = document.createElement('input');
+    input.type = 'checkbox';
+
+    // true -> checked, everything else -> unchecked
+    input.checked = checked === true;
+
+    label.appendChild(input);
+    label.appendChild(document.createTextNode(' ' + labelText));
+    row.appendChild(label);
+
+    return { row, input };
+  }
+
   const quickActions = document.createElement('div');
   quickActions.className = 'quick-actions';
 
@@ -396,7 +416,7 @@ function renderTradeActions(trade) {
   // append quick actions first
   actionsCell.appendChild(quickActions);
 
-  // if this is NOT a real trade, stop here (only exit/delete visible)
+//  // if this is NOT a real trade, stop here (only exit/delete visible)
   if (!trade.real) {
     return;
   }
@@ -406,6 +426,7 @@ function renderTradeActions(trade) {
   const stopLoss   = makeField('SL ₹', trade.stopLossRupees);
   const trailProfit= makeField('Trail Every ₹', trade.trailProfitRupees);
   const trailSl    = makeField('Trail SL ₹', trade.trailSlRupees);
+  const strangleChk= makeCheckbox('Is Strangle Trade', trade.strangle);
 
   const wrapper = document.createElement('div');
   wrapper.className = 'actions-editor';
@@ -413,6 +434,7 @@ function renderTradeActions(trade) {
   wrapper.appendChild(stopLoss.row);
   wrapper.appendChild(trailProfit.row);
   wrapper.appendChild(trailSl.row);
+  wrapper.appendChild(strangleChk.row);
 
   // Save + Cancel buttons
   const btnRow = document.createElement('div');
@@ -449,7 +471,8 @@ function renderTradeActions(trade) {
       takeProfitRupees:  readNum(takeProfit.input),
       stopLossRupees:    readNum(stopLoss.input),
       trailProfitRupees: readNum(trailProfit.input),
-      trailSlRupees:     readNum(trailSl.input)
+      trailSlRupees:     readNum(trailSl.input),
+      strangle:          strangleChk.input.checked
     };
 
     try {

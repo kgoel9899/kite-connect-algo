@@ -16,6 +16,7 @@ public class ServerTradeDto {
     public List<ServerLegDto> legs;
     public Double pnl;
     private Boolean real;
+    private Boolean strangle;
     private Double takeProfitRupees;
     private Double stopLossRupees;
     private Double trailProfitRupees;
