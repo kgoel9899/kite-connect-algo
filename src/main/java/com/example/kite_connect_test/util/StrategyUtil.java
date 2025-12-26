@@ -257,6 +257,11 @@ public class StrategyUtil {
                 name.contains("SENSEX") ||
                 name.contains("BANKEX");
     }
+    public static boolean isStockSellOption(String name, String exchange) {
+        if(isIndexOrIndexFnoSymbol(name)) return false;
+        if(!exchange.equals("NFO") && !exchange.equals("BFO")) return false;
+        return true;
+    }
 
     private static byte[] asByteArray(UUID uuid) {
         byte[] bytes = new byte[16];

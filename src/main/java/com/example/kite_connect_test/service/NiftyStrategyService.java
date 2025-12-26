@@ -452,7 +452,7 @@ public class NiftyStrategyService implements TickListener {
         return stopBnfStraddle;
     }
 
-    // Sample scheduled exit: at 3:15PM on weekdays, square off all active intraday trades.
+    // scheduled exit: at 3:15PM on weekdays, square off all active intraday trades.
     @Scheduled(cron = "0 15 15 * * MON-FRI", zone = "Asia/Kolkata")
     public void squareOff() {
         for (TradeItem trade : activeTrades.values()) {
@@ -474,6 +474,7 @@ public class NiftyStrategyService implements TickListener {
                     } catch (KiteException | IOException e) {
                         logger.error("Failed to cancel open order: {} -> ", order.orderId, e);
                     }
+                    break;
                 }
             }
         } catch (KiteException | IOException e) {
@@ -840,6 +841,33 @@ public class NiftyStrategyService implements TickListener {
         }
     }
 
+    private void cancelBuyOrderOfSoldStockOption(Order placedOrder) {
+        String symbol = placedOrder.tradingSymbol;
+        try {
+            List<Order> orders = kiteConnect.getOrders();
+            for (Order order : orders) {
+                if (!StrategyUtil.isOrderOpen(order.status)) continue;
+                if(order.tradingSymbol.equals(symbol) &&
+                        order.transactionType.equals(placedOrder.transactionType) &&
+                        order.exchange.equals(placedOrder.exchange) &&
+                        order.product.equals(placedOrder.product) &&
+                        order.pendingQuantity.equals(placedOrder.filledQuantity)) {
+                    logger.info("Cancelling open buy limit order of sold stock option {}", symbol);
+                    try {
+                        kiteConnect.cancelOrder(order.orderId, order.orderVariety);
+                    } catch (KiteException | IOException e) {
+                        logger.error("Failed to cancel open order: {} -> ", order.orderId, e);
+                        return;
+                    }
+                }
+            }
+        } catch (Exception | KiteException e) {
+            logger.error("Failed to fetch orders before cancelling sold stock option's buy order. ", e);
+            return;
+        }
+        logger.info("Buy limit order for the symbol {} is now cancelled.", symbol);
+    }
+
     @Override
     public void onOrderUpdate(Order order) {
         if("algoOrder".equalsIgnoreCase(order.tag)) return;
@@ -848,37 +876,43 @@ public class NiftyStrategyService implements TickListener {
             logger.info("Manual order placed on Kite, suppressing automatic SL checks");
             suppressSlCheck.set(true);
             // only for orders placed manually on kite app
-            boolean isSlOrder = slOrderIds.contains(order.orderId);
-            if(isSlOrder) logger.info("Kite order id: {} is an SL order", order.orderId);
-            List<TradeItem> trades = new ArrayList<>(activeTrades.values());
-            for(TradeItem trade : trades) {
-                if(!trade.getReal()) continue;
-                if(trade.getExitTimestamp() != null) continue;
-                String tradeId = trade.getTradeId();
-                if(!isSlOrder ||
-                        (tradeIdToSlOrderIdMap.containsKey(tradeId) &&
-                                tradeIdToSlOrderIdMap.get(tradeId).equals(order.orderId))) {
-                    boolean done = false;
-                    for (LegItem leg : trade.getLegs()) {
-                        if (leg.getExitPrice() != null) continue;
-                        if (order.tradingSymbol.equalsIgnoreCase(leg.getSymbol())) {
-                            if ((order.transactionType.equals("BUY") && leg.getBuysell().equals("SELL")) ||
-                                    (order.transactionType.equals("SELL") && leg.getBuysell().equals("BUY"))) {
-                                // this was the exit of the leg, just update the db
-                                logger.info("Leg {} of trade {} manually exited on the Kite app, updating the DB.", leg.getSymbol(), trade.getTradeId());
-                                leg.setExitPrice(Double.valueOf(order.averagePrice));
-                                updateTradeAfterLegExited(trade, leg);
-                                done = true;
-                                break;
+            if(StrategyUtil.isStockSellOption(order.tradingSymbol, order.exchange) && order.transactionType.equals("BUY")) {
+                // if a sold stock option is being manually bought back, cancel its buy limit order
+                logger.info("Detected a manual buy back of the sold stock option {}", order.tradingSymbol);
+                cancelBuyOrderOfSoldStockOption(order);
+            } else {
+                boolean isSlOrder = slOrderIds.contains(order.orderId);
+                if (isSlOrder) logger.info("Kite order id: {} is an SL order", order.orderId);
+                List<TradeItem> trades = new ArrayList<>(activeTrades.values());
+                for (TradeItem trade : trades) {
+                    if (!trade.getReal()) continue;
+                    if (trade.getExitTimestamp() != null) continue;
+                    String tradeId = trade.getTradeId();
+                    if (!isSlOrder ||
+                            (tradeIdToSlOrderIdMap.containsKey(tradeId) &&
+                                    tradeIdToSlOrderIdMap.get(tradeId).equals(order.orderId))) {
+                        boolean done = false;
+                        for (LegItem leg : trade.getLegs()) {
+                            if (leg.getExitPrice() != null) continue;
+                            if (order.tradingSymbol.equalsIgnoreCase(leg.getSymbol())) {
+                                if ((order.transactionType.equals("BUY") && leg.getBuysell().equals("SELL")) ||
+                                        (order.transactionType.equals("SELL") && leg.getBuysell().equals("BUY"))) {
+                                    // this was the exit of the leg, just update the db
+                                    logger.info("Leg {} of trade {} manually exited on the Kite app, updating the DB.", leg.getSymbol(), trade.getTradeId());
+                                    leg.setExitPrice(Double.valueOf(order.averagePrice));
+                                    updateTradeAfterLegExited(trade, leg);
+                                    done = true;
+                                    break;
+                                }
                             }
                         }
-                    }
-                    if (done) {
-                        if(isSlOrder) {
-                            logger.info("SL order id {} executed. No more open SL orders for the trade {} now.", order.orderId, tradeId);
-                            tradeIdToSlOrderIdMap.remove(tradeId);
+                        if (done) {
+                            if (isSlOrder) {
+                                logger.info("SL order id {} executed. No more open SL orders for the trade {} now.", order.orderId, tradeId);
+                                tradeIdToSlOrderIdMap.remove(tradeId);
+                            }
+                            break;
                         }
-                        break;
                     }
                 }
             }
@@ -937,8 +971,7 @@ public class NiftyStrategyService implements TickListener {
                 String tradingSymbol = pos.tradingSymbol;
                 String exchange = pos.exchange;
                 int netQty = pos.netQuantity;
-                if(StrategyUtil.isIndexOrIndexFnoSymbol(tradingSymbol)) continue;
-                if(!exchange.equals("NFO") && !exchange.equals("BFO")) continue;
+                if(!StrategyUtil.isStockSellOption(tradingSymbol, exchange)) continue;
                 if(netQty >= 0) continue; // = 0 to take care already exited trades (where buy qty == sell qty)
                 String orderId = StrategyUtil.placeRealLimitOrder(exchange, tradingSymbol,
                         true, pos.product.equals("MIS"), 0.15, Math.abs(netQty), kiteConnect);
