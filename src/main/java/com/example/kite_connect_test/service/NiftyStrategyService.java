@@ -474,7 +474,6 @@ public class NiftyStrategyService implements TickListener {
                     } catch (KiteException | IOException e) {
                         logger.error("Failed to cancel open order: {} -> ", order.orderId, e);
                     }
-                    break;
                 }
             }
         } catch (KiteException | IOException e) {
