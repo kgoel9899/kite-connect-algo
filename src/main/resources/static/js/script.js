@@ -1,9 +1,9 @@
 const lotSizes = {
-  NIFTY: 75,
+  NIFTY: 65,
   SENSEX: 20,
   BANKEX: 30,
-  BANKNIFTY: 35,
-  MIDCPNIFTY: 140
+  BANKNIFTY: 30,
+  MIDCPNIFTY: 120
 };
 
 const strikeSteps = {
