@@ -9,6 +9,7 @@ import lombok.*;
 @NoArgsConstructor
 @ToString
 public class ClientTradeUpdateDto {
+    private Boolean straddle;
     private Boolean strangle;
     private Double takeProfitRupees;
     private Double stopLossRupees;

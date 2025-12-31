@@ -631,6 +631,7 @@ public class NiftyStrategyService implements TickListener {
             logger.warn("Requested to update trade {} fields, but the trade is not running.", tradeId);
             return false;
         }
+        trade.setStraddle(payload.getStraddle());
         trade.setStrangle(payload.getStrangle());
         trade.setTakeProfitRupees(payload.getTakeProfitRupees());
         trade.setStopLossRupees(payload.getStopLossRupees());
@@ -1414,6 +1415,7 @@ public class NiftyStrategyService implements TickListener {
                 legDtos,
                 calculateTradePnl(trade),
                 trade.getReal(),
+                trade.getStraddle(),
                 trade.getStrangle(),
                 trade.getTakeProfitRupees(),
                 trade.getStopLossRupees(),

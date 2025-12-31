@@ -375,7 +375,7 @@ function renderTradeActions(trade) {
     return { row, input };
   }
 
-  function makeCheckbox(labelText, checked) {
+  function makeCheckbox(labelText, checked, shouldDisable) {
     const row = document.createElement('div');
     row.className = 'action-field';
 
@@ -387,6 +387,9 @@ function renderTradeActions(trade) {
 
     // true -> checked, everything else -> unchecked
     input.checked = checked === true;
+
+    // disable if shouldDisable is true
+    input.disabled = shouldDisable === true;
 
     label.appendChild(input);
     label.appendChild(document.createTextNode(' ' + labelText));
@@ -416,7 +419,7 @@ function renderTradeActions(trade) {
   // append quick actions first
   actionsCell.appendChild(quickActions);
 
-//  // if this is NOT a real trade, stop here (only exit/delete visible)
+  // if this is NOT a real trade, stop here (only exit/delete visible)
   if (!trade.real) {
     return;
   }
@@ -426,6 +429,7 @@ function renderTradeActions(trade) {
   const stopLoss   = makeField('SL ₹', trade.stopLossRupees);
   const trailProfit= makeField('Trail Every ₹', trade.trailProfitRupees);
   const trailSl    = makeField('Trail SL ₹', trade.trailSlRupees);
+  const straddleChk= makeCheckbox('Is Straddle Trade', trade.straddle, true);
   const strangleChk= makeCheckbox('Is Strangle Trade', trade.strangle);
 
   const wrapper = document.createElement('div');
@@ -434,6 +438,7 @@ function renderTradeActions(trade) {
   wrapper.appendChild(stopLoss.row);
   wrapper.appendChild(trailProfit.row);
   wrapper.appendChild(trailSl.row);
+  wrapper.appendChild(straddleChk.row);
   wrapper.appendChild(strangleChk.row);
 
   // Save + Cancel buttons
@@ -472,6 +477,7 @@ function renderTradeActions(trade) {
       stopLossRupees:    readNum(stopLoss.input),
       trailProfitRupees: readNum(trailProfit.input),
       trailSlRupees:     readNum(trailSl.input),
+      straddle:          straddleChk.input.checked,
       strangle:          strangleChk.input.checked
     };
 
