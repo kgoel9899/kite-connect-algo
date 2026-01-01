@@ -634,8 +634,9 @@ public class NiftyStrategyService implements TickListener {
         trade.setStraddle(payload.getStraddle());
         trade.setStrangle(payload.getStrangle());
         trade.setTakeProfitRupees(payload.getTakeProfitRupees());
+        if(trade.getInitialSLRupees() == null || trade.getInitialSLRupees().equals(trade.getStopLossRupees()))
+            trade.setInitialSLRupees(payload.getStopLossRupees());
         trade.setStopLossRupees(payload.getStopLossRupees());
-        if(trade.getInitialSLRupees() == null) trade.setInitialSLRupees(trade.getStopLossRupees());
         trade.setTrailProfitRupees(payload.getTrailProfitRupees());
         trade.setTrailSlRupees(payload.getTrailSlRupees());
         logger.info("Updated trade {} field values manually set by the user.", tradeId);
