@@ -10,6 +10,7 @@ import com.example.kite_connect_test.ticker.TickListener;
 import com.example.kite_connect_test.ticker.TickerManager;
 import com.example.kite_connect_test.util.StrategyUtil;
 import com.example.kite_connect_test.websocket.publisher.LiveIndexQuoteWebSocketPublisher;
+import com.example.kite_connect_test.websocket.publisher.TradePnlWebSocketPublisher;
 import com.example.kite_connect_test.websocket.publisher.TradeWebSocketPublisher;
 import com.zerodhatech.kiteconnect.KiteConnect;
 import com.zerodhatech.kiteconnect.kitehttp.exceptions.KiteException;
@@ -99,6 +100,8 @@ public class NiftyStrategyService implements TickListener {
     private DynamoDbService dynamoDbService;
     @Autowired
     private TradeWebSocketPublisher tradeWebSocketPublisher;
+    @Autowired
+    private TradePnlWebSocketPublisher tradePnlWebSocketPublisher;
     @Autowired
     private LiveIndexQuoteWebSocketPublisher liveIndexQuoteWebSocketPublisher;
 
@@ -805,8 +808,8 @@ public class NiftyStrategyService implements TickListener {
             for (TradeItem trade : trades) {
                 executor.submit(() -> {
                     if(StrategyUtil.isDevEnv(activeProfile)) {
-                        ServerTradeDto dto = convertToDto(trade);
-                        tradeWebSocketPublisher.sendTradeUpdate(dto);
+                        ServerTradePnlDto dto = convertToPnlDto(trade);
+                        tradePnlWebSocketPublisher.sendTradePnlUpdate(dto);
                     }
                     checkForTPSLAndTrail(trade);
                 });
@@ -1423,6 +1426,10 @@ public class NiftyStrategyService implements TickListener {
                 trade.getTrailProfitRupees(),
                 trade.getTrailSlRupees()
         );
+    }
+
+    public ServerTradePnlDto convertToPnlDto(TradeItem trade) {
+        return new ServerTradePnlDto(trade.getTradeId(), calculateTradePnl(trade));
     }
 
     public ServerTradeDto getUpdatedTrade(String tradeId) {

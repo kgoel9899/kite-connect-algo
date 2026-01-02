@@ -320,6 +320,11 @@ function connectWebSocket() {
 
     stompClient.subscribe('/topic/trades', (message) => {
       const trade = JSON.parse(message.body);
+      updateTradeTable(trade);
+    });
+
+    stompClient.subscribe('/topic/trade-pnl', (message) => {
+      const trade = JSON.parse(message.body);
       updateTradePnl(trade);
     });
 
