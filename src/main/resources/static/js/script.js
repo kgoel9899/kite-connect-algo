@@ -213,6 +213,8 @@ function submitTrade(isReal) {
       return response.text().then(msg => {
         if (response.ok) {
           alert("Success: " + msg);
+//          // Force UI refresh immediately
+//          await updateData();
         } else {
           alert("Error: " + msg);
         }
