@@ -24,7 +24,7 @@ public class EmaSuperTrendStrategy {
     private boolean emaSellOnPaper = true;
     private int times = 0;
     private TradingSignal runningTrade = TradingSignal.NONE;
-    private String ongoingTrade = "";
+    private Set<String> ongoingTrades = new HashSet<>();
     private final List<Double> closes = new ArrayList<>();
     private final List<Double> highs = new ArrayList<>();
     private final List<Double> lows = new ArrayList<>();
@@ -221,17 +221,17 @@ public class EmaSuperTrendStrategy {
         crossedDown = false;
         crossedUp = false;
         runningTrade = TradingSignal.NONE;
-        ongoingTrade = "";
+        ongoingTrades.clear();
     }
 
-    public TradeItem getEmaCrossTrade(TradingSignal isBuy, String key, List<Instrument> allInsts, KiteConnect kiteConnect) {
+    public List<TradeItem> getEmaCrossTrades(TradingSignal isBuy, String key, List<Instrument> allInsts, KiteConnect kiteConnect) {
         if(runningTrade.equals(isBuy)) {
             logger.info("There was a same crossover detected again, skipping new trades");
-            return null;
+            return new ArrayList<>();
         }
         if(times == 3) {
             logger.warn("Max limit {} reached for ema crossover trades, no more trades now", times);
-            return null;
+            return new ArrayList<>();
         }
         // reset values
         crossedDown = false;
@@ -242,30 +242,41 @@ public class EmaSuperTrendStrategy {
         if(isBuy.equals(TradingSignal.BUY)) type = "PE";
         else type = "CE";
         Instrument inst = StrategyUtil.findSpecificInstrument(allInsts, ltp, type);
-        TradeItem trade = new TradeItem();
-        trade.setTradeId("emaCross SELL " + StrategyUtil.generateShortUuid());
-        trade.setIntraday(true);
-        if(!emaSellOnPaper) {
-            trade.setReal(true);
-            trade.setInitialSLRupees(-3800.0);
-            trade.setStopLossRupees(-3800.0); // just in case, SL trigger + limit price does not get executed.
-        } else {
-            trade.setReal(false);
+        List<TradeItem> ans = new ArrayList<>();
+        for(int i=0;i<3;i++) {
+            TradeItem trade = new TradeItem();
+            trade.setTradeId("emaCross SELL " + i + " " + StrategyUtil.generateShortUuid());
+            trade.setIntraday(true);
+            if (!emaSellOnPaper) {
+                trade.setReal(true);
+                trade.setInitialSLRupees(-3400.0);
+                trade.setStopLossRupees(-3400.0); // just in case, SL trigger + limit price does not get executed.
+            } else {
+                trade.setReal(false);
+                if(i == 1) {
+                    trade.setTakeProfitRupees(350.0);
+                    trade.setStopLossRupees(-1200.0);
+                } else if(i == 2) {
+                    trade.setTakeProfitRupees(1000.0);
+                    trade.setStopLossRupees(-2000.0);
+                }
+            }
+            trade.setStraddle(false);
+            trade.setStrangle(false);
+            List<LegItem> legs = new ArrayList<>();
+            LegItem leg = new LegItem();
+            leg.setInsToken(inst.instrument_token);
+            leg.setSymbol(inst.tradingsymbol);
+            leg.setExchange("NFO");
+            leg.setQty(inst.lot_size);
+            leg.setBuysell("SELL");
+            // entry price will be set during execution
+            legs.add(leg);
+            trade.setLegs(legs);
+            ans.add(trade);
+            ongoingTrades.add(trade.getTradeId());
         }
-        trade.setStraddle(false);
-        trade.setStrangle(false);
-        List<LegItem> legs = new ArrayList<>();
-        LegItem leg = new LegItem();
-        leg.setInsToken(inst.instrument_token);
-        leg.setSymbol(inst.tradingsymbol);
-        leg.setExchange("NFO");
-        leg.setQty(inst.lot_size);
-        leg.setBuysell("SELL");
-        // entry price will be set during execution
-        legs.add(leg);
-        trade.setLegs(legs);
-        ongoingTrade = trade.getTradeId();
-        return trade;
+        return ans;
     }
 
     public void setEmaSellOnPaper() {
@@ -280,18 +291,22 @@ public class EmaSuperTrendStrategy {
         times++;
     }
 
-    public TradingSignal ongoingTradeType() {
+    public TradingSignal ongoingTradesType() {
         return runningTrade;
     }
 
-    public String getTradeId() {
-        return ongoingTrade;
+    public Set<String> getAllTradeIds() {
+        return ongoingTrades;
+    }
+
+    public void clearRunningTrades() {
+        ongoingTrades.clear();
     }
 
     public void removeTradeIfItsAnEmaTrade(String tradeId) {
-        if(ongoingTrade.equals(tradeId)) {
+        if(ongoingTrades.contains(tradeId)) {
             logger.info("Exited trade {} and removed from the EMA class storage. Not resetting the runningTrade signal as I don't want the same crossover trade to happen again.", tradeId);
-            ongoingTrade = "";
+            ongoingTrades.remove(tradeId);
         }
     }
 

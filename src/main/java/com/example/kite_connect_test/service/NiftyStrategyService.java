@@ -558,6 +558,17 @@ public class NiftyStrategyService implements TickListener {
         return !bad;
     }
 
+    public boolean exitAllTrades(Set<String> tradeIds) {
+        boolean bad = false;
+        for (String id : tradeIds) {
+            if (!exitTrade(id)) {
+                logger.error("Failed to exit the trade {}.", id);
+                bad = true;
+            }
+        }
+        return !bad;
+    }
+
     public boolean exitTrade(String tradeId) {
         TradeItem trade = activeTrades.get(tradeId);
         return exitTrade(trade);
@@ -1024,58 +1035,62 @@ public class NiftyStrategyService implements TickListener {
             if(emaCross != TradingSignal.NONE) {
                 logger.info("EMA cross gave the signal to {}. SuperTrend is {}.", emaSupertrendStrategy.getEmaCrossoverType(emaCross), emaSupertrendStrategy.getSuperTrendSignal(isGreen));
             }
-            TradeItem newTrade = null;
+            List<TradeItem> newTrades = new ArrayList<>();
             if(allowNewEntries) { // only allow before 14:31
                 if (emaCross.equals(TradingSignal.BUY) && isGreen) {
-                    if (emaSupertrendStrategy.ongoingTradeType().equals(TradingSignal.SELL)) {
+                    if (emaSupertrendStrategy.ongoingTradesType().equals(TradingSignal.SELL)) {
                         logger.info("Previously a SELL trade was placed, but now an upward crossover has been made. Exiting the previous trade, if not exited yet.");
-                        String tradeId = emaSupertrendStrategy.getTradeId();
-                        if(!tradeId.isEmpty()) exitTrade(tradeId);
-                        else logger.info("Previous EMA crossover trade has already been exited.");
+                        exitAllTrades(emaSupertrendStrategy.getAllTradeIds());
+                        emaSupertrendStrategy.clearRunningTrades();
                     }
-                    newTrade = emaSupertrendStrategy.getEmaCrossTrade(emaCross, niftyKey, nameToOptions.get(StrategyUtil.removeExchange(niftyKey)), kiteConnect);
+                    newTrades = emaSupertrendStrategy.getEmaCrossTrades(emaCross, niftyKey, nameToOptions.get(StrategyUtil.removeExchange(niftyKey)), kiteConnect);
                 } else if (emaCross.equals(TradingSignal.SELL) && !isGreen) {
-                    if (emaSupertrendStrategy.ongoingTradeType().equals(TradingSignal.BUY)) {
+                    if (emaSupertrendStrategy.ongoingTradesType().equals(TradingSignal.BUY)) {
                         logger.info("Previously a BUY trade was placed, but now a downward crossover has been made. Exiting the previous trade, if not exited yet.");
-                        String tradeId = emaSupertrendStrategy.getTradeId();
-                        if(!tradeId.isEmpty()) exitTrade(tradeId);
-                        else logger.info("Previous EMA crossover trade has already been exited.");
+                        exitAllTrades(emaSupertrendStrategy.getAllTradeIds());
+                        emaSupertrendStrategy.clearRunningTrades();
                     }
-                    newTrade = emaSupertrendStrategy.getEmaCrossTrade(emaCross, niftyKey, nameToOptions.get(StrategyUtil.removeExchange(niftyKey)), kiteConnect);
+                    newTrades = emaSupertrendStrategy.getEmaCrossTrades(emaCross, niftyKey, nameToOptions.get(StrategyUtil.removeExchange(niftyKey)), kiteConnect);
                 }
-            } else if(!emaSupertrendStrategy.getTradeId().isEmpty()) {
+            } else if(!emaSupertrendStrategy.getAllTradeIds().isEmpty()) {
                 // exit-only code, after 14:31
                 if (emaCross.equals(TradingSignal.BUY) && isGreen) {
-                    if (emaSupertrendStrategy.ongoingTradeType().equals(TradingSignal.SELL)) {
+                    if (emaSupertrendStrategy.ongoingTradesType().equals(TradingSignal.SELL)) {
                         logger.info("EMA crossover has happened after the deadline, not placing any new orders and only exiting the previous trade, if not exited yet.");
-                        String tradeId = emaSupertrendStrategy.getTradeId();
-                        if(!tradeId.isEmpty()) exitTrade(tradeId);
-                        else logger.info("Previous EMA crossover trade has already been exited.");
+                        exitAllTrades(emaSupertrendStrategy.getAllTradeIds());
+                        emaSupertrendStrategy.clearRunningTrades();
                     }
                 } else if (emaCross.equals(TradingSignal.SELL) && !isGreen) {
-                    if (emaSupertrendStrategy.ongoingTradeType().equals(TradingSignal.BUY)) {
+                    if (emaSupertrendStrategy.ongoingTradesType().equals(TradingSignal.BUY)) {
                         logger.info("EMA crossover has happened after the deadline, not placing any new orders and only exiting the previous trade, if not exited yet.");
-                        String tradeId = emaSupertrendStrategy.getTradeId();
-                        if(!tradeId.isEmpty()) exitTrade(tradeId);
-                        else logger.info("Previous EMA crossover trade has already been exited.");
+                        exitAllTrades(emaSupertrendStrategy.getAllTradeIds());
+                        emaSupertrendStrategy.clearRunningTrades();
                     }
                 }
             }
-            if(newTrade != null) {
-                if (!executeTrade(newTrade)) {
-                    logger.warn("EMA trade did not get executed, resetting the values to take future trades properly.");
-                    emaSupertrendStrategy.resetValues();
-                } else {
-                    logger.info("EMA trade placed successfully.");
-                    emaSupertrendStrategy.successfulTradesExecution();
-                    LegItem leg = newTrade.getLegs().get(0);
-                    if(newTrade.getReal()) {
-                        String slOrderId = StrategyUtil.placeRealSLOrder(leg, newTrade.getIntraday(), leg.getEntryPrice() + 45, kiteConnect);
-                        if (!slOrderId.isEmpty()) {
-                            tradeIdToSlOrderIdMap.put(newTrade.getTradeId(), slOrderId);
-                            logger.info("EMA trade's SL order placed successfully.");
+            int failedCount = 0, newTotal = newTrades.size();
+            if(newTotal > 0) {
+                for (int i = 0; i < newTotal; i++) {
+                    TradeItem newTrade = newTrades.get(i);
+                    if (!executeTrade(newTrade)) {
+                        failedCount++;
+                    } else {
+                        if(newTrade.getReal()) {
+                            LegItem leg = newTrade.getLegs().get(0);
+                            String slOrderId = StrategyUtil.placeRealSLOrder(leg, newTrade.getIntraday(), leg.getEntryPrice() + 45, kiteConnect);
+                            if (!slOrderId.isEmpty()) {
+                                tradeIdToSlOrderIdMap.put(newTrade.getTradeId(), slOrderId);
+                                logger.info("EMA trade's SL order placed successfully.");
+                            }
                         }
                     }
+                }
+                if (failedCount == newTotal) {
+                    logger.warn("All ema trades did not get executed, resetting the values to take future trades properly.");
+                    emaSupertrendStrategy.resetValues();
+                } else {
+                    logger.info("Ema trades placed successfully.");
+                    emaSupertrendStrategy.successfulTradesExecution();
                 }
             }
         } catch (IOException | KiteException e) {
