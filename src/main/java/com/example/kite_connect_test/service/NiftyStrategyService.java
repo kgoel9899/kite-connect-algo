@@ -1040,15 +1040,17 @@ public class NiftyStrategyService implements TickListener {
                 if (emaCross.equals(TradingSignal.BUY) && isGreen) {
                     if (emaSupertrendStrategy.ongoingTradesType().equals(TradingSignal.SELL)) {
                         logger.info("Previously a SELL trade was placed, but now an upward crossover has been made. Exiting the previous trade, if not exited yet.");
-                        exitAllTrades(emaSupertrendStrategy.getAllTradeIds());
-                        emaSupertrendStrategy.clearRunningTrades();
+                        Set<String> ids = emaSupertrendStrategy.getAllTradeIds();
+                        if(!ids.isEmpty()) exitAllTrades(ids);
+                        else logger.info("Previous EMA crossover trades have already been exited.");
                     }
                     newTrades = emaSupertrendStrategy.getEmaCrossTrades(emaCross, niftyKey, nameToOptions.get(StrategyUtil.removeExchange(niftyKey)), kiteConnect);
                 } else if (emaCross.equals(TradingSignal.SELL) && !isGreen) {
                     if (emaSupertrendStrategy.ongoingTradesType().equals(TradingSignal.BUY)) {
                         logger.info("Previously a BUY trade was placed, but now a downward crossover has been made. Exiting the previous trade, if not exited yet.");
-                        exitAllTrades(emaSupertrendStrategy.getAllTradeIds());
-                        emaSupertrendStrategy.clearRunningTrades();
+                        Set<String> ids = emaSupertrendStrategy.getAllTradeIds();
+                        if(!ids.isEmpty()) exitAllTrades(ids);
+                        else logger.info("Previous EMA crossover trades have already been exited.");
                     }
                     newTrades = emaSupertrendStrategy.getEmaCrossTrades(emaCross, niftyKey, nameToOptions.get(StrategyUtil.removeExchange(niftyKey)), kiteConnect);
                 }
@@ -1057,14 +1059,16 @@ public class NiftyStrategyService implements TickListener {
                 if (emaCross.equals(TradingSignal.BUY) && isGreen) {
                     if (emaSupertrendStrategy.ongoingTradesType().equals(TradingSignal.SELL)) {
                         logger.info("EMA crossover has happened after the deadline, not placing any new orders and only exiting the previous trade, if not exited yet.");
-                        exitAllTrades(emaSupertrendStrategy.getAllTradeIds());
-                        emaSupertrendStrategy.clearRunningTrades();
+                        Set<String> ids = emaSupertrendStrategy.getAllTradeIds();
+                        if(!ids.isEmpty()) exitAllTrades(ids);
+                        else logger.info("Previous EMA crossover trades have already been exited.");
                     }
                 } else if (emaCross.equals(TradingSignal.SELL) && !isGreen) {
                     if (emaSupertrendStrategy.ongoingTradesType().equals(TradingSignal.BUY)) {
                         logger.info("EMA crossover has happened after the deadline, not placing any new orders and only exiting the previous trade, if not exited yet.");
-                        exitAllTrades(emaSupertrendStrategy.getAllTradeIds());
-                        emaSupertrendStrategy.clearRunningTrades();
+                        Set<String> ids = emaSupertrendStrategy.getAllTradeIds();
+                        if(!ids.isEmpty()) exitAllTrades(ids);
+                        else logger.info("Previous EMA crossover trades have already been exited.");
                     }
                 }
             }
