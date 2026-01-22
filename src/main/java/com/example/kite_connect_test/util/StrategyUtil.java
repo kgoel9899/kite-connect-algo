@@ -131,7 +131,7 @@ public class StrategyUtil {
                 return false;
             }
         } catch(IOException | KiteException e) {
-            logger.error("Exception occurred during margin calculation.");
+            logger.error("Exception occurred during margin calculation.", e);
             return false;
         }
         return true;
