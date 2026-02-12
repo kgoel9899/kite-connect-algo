@@ -106,7 +106,7 @@ public class TickerManager {
                         ohlc.setAvg(tick.getAverageTradePrice());
                     }
                 }
-                candleService.onTick(token, ltp);
+//                candleService.onTick(token, ltp, tick.getVolumeTradedToday(), tick.getTickTimestamp().getTime());
             }
             if(!toUpdateTokens.isEmpty()) {
                 logger.info("Modified {} number of tokens ticks from modeQuote to modeLTP", toUpdateTokens.size());

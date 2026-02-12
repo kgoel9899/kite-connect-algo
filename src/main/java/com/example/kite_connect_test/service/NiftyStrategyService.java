@@ -1476,4 +1476,61 @@ public class NiftyStrategyService implements TickListener {
                 logger.info("{} -> {}", inst.tradingsymbol, candle);
         }
     }
+
+//    @Scheduled(cron = "0 42 14 * * MON-FRI", zone = "Asia/Kolkata")
+//    private void candles() {
+//        ArrayList<Long> tokensToSub = new ArrayList<>();
+//        tokensToSub.add(symbolToToken.get("NSE:DIXON"));
+//        tickerManager.subscribeTokenFull(tokensToSub);
+//    }
+//
+//    @Scheduled(cron = "0 * * * * *", zone = "Asia/Kolkata")
+//    public void runEvery30Seconds() {
+//        List<TickerManager.KK> ticks = tickerManager.outputtime();
+//        Map<Long, double[]> candles = new LinkedHashMap<>();
+//
+//        for (TickerManager.KK t : ticks) {
+//
+//            long ts = t.tickts.getTime();
+//
+//            // round down to 15 second bucket
+//            long bucket = (ts / 15000) * 15000;
+//
+//            double[] ohlc = candles.get(bucket);
+//
+//            if (ohlc == null) {
+//
+//                // create new candle
+//                ohlc = new double[4];
+//                ohlc[0] = t.ltp; // open
+//                ohlc[1] = t.ltp; // high
+//                ohlc[2] = t.ltp; // low
+//                ohlc[3] = t.ltp; // close
+//
+//                candles.put(bucket, ohlc);
+//
+//            } else {
+//
+//                // update existing candle
+//                if (t.ltp > ohlc[1]) ohlc[1] = t.ltp;
+//                if (t.ltp < ohlc[2]) ohlc[2] = t.ltp;
+//                ohlc[3] = t.ltp; // close
+//            }
+//        }
+//
+//        // print candles
+//        for (Map.Entry<Long,double[]> e : candles.entrySet()) {
+//
+//            long bucket = e.getKey();
+//            double[] o = e.getValue();
+//
+//            System.out.println(
+//                    new Date(bucket) +
+//                            " O:" + o[0] +
+//                            " H:" + o[1] +
+//                            " L:" + o[2] +
+//                            " C:" + o[3]
+//            );
+//        }
+//    }
 }

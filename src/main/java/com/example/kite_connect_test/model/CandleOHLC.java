@@ -12,10 +12,11 @@ import java.time.format.DateTimeFormatter;
 @AllArgsConstructor
 public class CandleOHLC {
     private final long startTime;  // candle start epoch ms
-    private double open;
+    private final double open;
     private double high;
     private double low;
     private double close;
+    private long volume;
 
     public CandleOHLC(long startTime, double price) {
         this.startTime = startTime;
@@ -23,12 +24,17 @@ public class CandleOHLC {
         this.high = price;
         this.low = price;
         this.close = price;
+        this.volume = 0;
     }
 
     public void update(double price) {
         this.high = Math.max(this.high, price);
         this.low = Math.min(this.low, price);
         this.close = price;
+    }
+
+    public void addVolume(long delta) {
+        volume += delta;
     }
 
     public String getFormattedTime() {
@@ -46,6 +52,7 @@ public class CandleOHLC {
                 ", high=" + high +
                 ", low=" + low +
                 ", close=" + close +
+                ", volume=" + volume +
                 '}';
     }
 }
