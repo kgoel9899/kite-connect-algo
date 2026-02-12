@@ -1017,8 +1017,8 @@ public class NiftyStrategyService implements TickListener {
 
     // 9:20 to 14:30 - can enter new trades
     // and till 15:15 - can exit old trades
-    @Scheduled(cron = "1 20-59/5 9 * * *", zone = "Asia/Kolkata")
-    @Scheduled(cron = "1 0/5 10-15 * * *", zone = "Asia/Kolkata")
+    @Scheduled(cron = "2 20-59/5 9 * * *", zone = "Asia/Kolkata")
+    @Scheduled(cron = "2 0/5 10-15 * * *", zone = "Asia/Kolkata")
     public void executeEmaCrossoverOrder() {
         if(!emaCrossoverInitialized) {
             return;
@@ -1081,7 +1081,7 @@ public class NiftyStrategyService implements TickListener {
                     } else {
                         if(newTrade.getReal()) {
                             LegItem leg = newTrade.getLegs().get(0);
-                            String slOrderId = StrategyUtil.placeRealSLOrder(leg, newTrade.getIntraday(), leg.getEntryPrice() + 45, kiteConnect);
+                            String slOrderId = StrategyUtil.placeRealSLOrder(leg, newTrade.getIntraday(), leg.getEntryPrice() + 31, kiteConnect);
                             if (!slOrderId.isEmpty()) {
                                 tradeIdToSlOrderIdMap.put(newTrade.getTradeId(), slOrderId);
                                 logger.info("EMA trade's SL order placed successfully.");

@@ -21,7 +21,7 @@ public class EmaSuperTrendStrategy {
 
     private boolean crossedUp = false;
     private boolean crossedDown = false;
-    private boolean emaSellOnPaper = true;
+    private boolean emaSellOnPaper = false;
     private int times = 0;
     private TradingSignal runningTrade = TradingSignal.NONE;
     private Set<String> ongoingTrades = new HashSet<>();
@@ -248,9 +248,11 @@ public class EmaSuperTrendStrategy {
             trade.setTradeId("emaCross SELL " + i + " " + StrategyUtil.generateShortUuid());
             trade.setIntraday(true);
             if (!emaSellOnPaper) {
+                // Doing in real -- TP: 1000, SL: -2000
                 trade.setReal(true);
-                trade.setInitialSLRupees(-3400.0);
-                trade.setStopLossRupees(-3400.0); // just in case, SL trigger + limit price does not get executed.
+                trade.setTakeProfitRupees(1000.0);
+                trade.setInitialSLRupees(-2400.0);
+                trade.setStopLossRupees(-2400.0); // just in case, SL trigger + limit price does not get executed.
             } else {
                 trade.setReal(false);
                 if(i == 1) {
