@@ -21,7 +21,7 @@ public class EmaSuperTrendStrategy {
 
     private boolean crossedUp = false;
     private boolean crossedDown = false;
-    private boolean emaSellOnPaper = false;
+    private boolean emaSellOnPaper = true;
     private int times = 0;
     private TradingSignal runningTrade = TradingSignal.NONE;
     private Set<String> ongoingTrades = new HashSet<>();
