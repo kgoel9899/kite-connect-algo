@@ -43,23 +43,24 @@ public class TickerManager {
             logger.trace("Ticker connected");
             if (!initialized) {
                 initialized = true;
-                LocalTime now = LocalTime.now(ZoneId.of("Asia/Kolkata"));
-                LocalTime startTime = LocalTime.of(9, 15, 10);
-                if (now.isBefore(startTime)) {
-                    // Schedule to run at 9:15:10
-                    long delayMillis = Duration.between(now, startTime).toMillis();
-                    ScheduledExecutorService scheduler = Executors.newSingleThreadScheduledExecutor();
-                    scheduler.schedule(() -> {
-                        for (TickListener listener : listeners) {
-                            listener.placeBuyOrdersForSoldStockOptions();
-                        }
-                        scheduler.shutdown();
-                    }, delayMillis, TimeUnit.MILLISECONDS);
-                } else {
-                    for (TickListener listener : listeners) {
-                        listener.placeBuyOrdersForSoldStockOptions();
-                    }
-                }
+//                LocalTime now = LocalTime.now(ZoneId.of("Asia/Kolkata"));
+//                LocalTime startTime = LocalTime.of(9, 15, 10);
+//                if (now.isBefore(startTime)) {
+//                    // Schedule to run at 9:15:10
+//                    long delayMillis = Duration.between(now, startTime).toMillis();
+//                    ScheduledExecutorService scheduler = Executors.newSingleThreadScheduledExecutor();
+//                    scheduler.schedule(() -> {
+//                        for (TickListener listener : listeners) {
+//                            listener.placeBuyOrdersForSoldStockOptions();
+//                        }
+//                        scheduler.shutdown();
+//                    }, delayMillis, TimeUnit.MILLISECONDS);
+//                } else {
+//                    for (TickListener listener : listeners) {
+//                        listener.placeBuyOrdersForSoldStockOptions();
+//                    }
+//                }
+
 //                LocalTime now = LocalTime.now(ZoneId.of("Asia/Kolkata"));
 //                LocalTime startTime = LocalTime.of(9, 29);
 //                if (now.isBefore(startTime)) {
