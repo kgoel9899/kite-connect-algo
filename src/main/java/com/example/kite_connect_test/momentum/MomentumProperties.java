@@ -161,11 +161,19 @@ public class MomentumProperties {
     private long quoteBatchDelayMillis = 1_100;
 
     /**
-     * Do not snapshot spreads before this time (HH:mm, IST). Spreads taken pre-open or
-     * in the first minutes of trading are not representative, so if the startup buffer
-     * expires earlier than this the screen waits. Blank disables the wait.
+     * The screen reads the live order book, so starting the app before the market opens
+     * yields nothing to screen. Rather than waiting for a fixed clock time, the screen
+     * runs whenever the startup buffer expires and retries on this interval until it
+     * finds a usable universe. Set to 0 to attempt it exactly once.
      */
-    private String universeMinBuildTime = "09:20";
+    private long universeRetrySeconds = 300;
+
+    /**
+     * A screen returning fewer than this many instruments is treated as "the book is not
+     * open yet" rather than as the answer, and is retried. Retries stop once trade-to-time
+     * has passed.
+     */
+    private int universeMinInstruments = 20;
 
     /** Tokens handed to the ticker per subscribe call. Kite rejects oversized frames. */
     private int subscribeBatchSize = 250;

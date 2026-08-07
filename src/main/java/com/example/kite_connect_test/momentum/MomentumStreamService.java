@@ -11,10 +11,9 @@ import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 
 import java.io.IOException;
-import java.time.Duration;
+import java.time.LocalDate;
 import java.time.LocalTime;
 import java.time.ZoneId;
-import java.time.ZonedDateTime;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
@@ -52,6 +51,8 @@ public class MomentumStreamService {
     private final AtomicBoolean started = new AtomicBoolean(false);
     private final Map<Long, String> tokenToSymbol = new ConcurrentHashMap<>();
     private final long applicationStartMs = System.currentTimeMillis();
+    private volatile List<Instrument> instrumentCache;
+    private volatile LocalDate instrumentCacheDate;
     private final ScheduledExecutorService starter = Executors.newSingleThreadScheduledExecutor(r -> {
         Thread t = new Thread(r, "momentum-starter");
         t.setDaemon(true);
@@ -83,9 +84,9 @@ public class MomentumStreamService {
     }
 
     /**
-     * The scanner needs two things before it can do anything: the configured delay since
-     * application startup must have elapsed, and the websocket must be up. This runs on
-     * connect and waits out whatever is left of the delay.
+     * The scanner needs the configured delay since application startup to have elapsed
+     * and the websocket to be up. This runs on connect and waits out whatever is left of
+     * the delay.
      *
      * If login happens later than the delay (the usual case, since the access token
      * arrives by hand), the remaining wait is zero and the scanner starts immediately.
@@ -93,17 +94,6 @@ public class MomentumStreamService {
     private void scheduleStart() {
         long elapsed = System.currentTimeMillis() - applicationStartMs;
         long remaining = props.getStartDelaySeconds() * 1000L - elapsed;
-
-        // The screen reads the live order book, so it must not run before the market has
-        // opened and settled, however early the app happened to boot.
-        long untilBuildTime = millisUntilTodayAt(props.getUniverseMinBuildTime());
-        if (untilBuildTime > remaining) {
-            logger.info("Startup buffer expires before {}; holding the universe screen until then "
-                            + "so the spread snapshot is taken on a settled book",
-                    props.getUniverseMinBuildTime());
-            remaining = untilBuildTime;
-        }
-
         if (remaining <= 0) {
             logger.info("Momentum start delay of {}s already elapsed since startup, starting now",
                     props.getStartDelaySeconds());
@@ -114,23 +104,16 @@ public class MomentumStreamService {
         starter.schedule(this::start, remaining, TimeUnit.MILLISECONDS);
     }
 
-    /** Millis from now until {@code HH:mm} today, or 0 if that time has already passed. */
-    private long millisUntilTodayAt(String hhmm) {
-        if (hhmm == null || hhmm.isBlank()) return 0;
-        try {
-            ZonedDateTime now = ZonedDateTime.now(IST);
-            ZonedDateTime target = now.with(LocalTime.parse(hhmm.trim()));
-            long diff = Duration.between(now, target).toMillis();
-            return Math.max(0, diff);
-        } catch (Exception e) {
-            logger.error("Bad momentum.universe-min-build-time '{}', ignoring it", hhmm, e);
-            return 0;
-        }
-    }
-
-    /** Idempotent; safe to call from the scheduler and from the REST endpoint. */
+    /**
+     * Idempotent; safe to call from the scheduler and from the REST endpoint.
+     *
+     * The universe screen reads the live order book, so it can only succeed while the
+     * market is quoting. Rather than gating on a clock time, this attempts the screen
+     * whenever it is called and retries if the result looks like a closed book, so
+     * starting the app at 06:00, at 09:14 or at 14:00 all converge on a live universe.
+     */
     public synchronized void start() {
-        if (!started.compareAndSet(false, true)) {
+        if (started.get()) {
             logger.info("Momentum scanner already started");
             return;
         }
@@ -138,21 +121,54 @@ public class MomentumStreamService {
             aggregator.start();
             orderExecutor.start();
             List<Instrument> universe = buildUniverse();
-            if (universe.isEmpty()) {
-                logger.error("Momentum universe resolved to zero instruments; nothing subscribed");
+            if (universe.size() < props.getUniverseMinInstruments()) {
+                retryLater(universe.size() + " instruments passed the screen (need at least "
+                        + props.getUniverseMinInstruments() + "); the book is probably not open yet");
                 return;
             }
             subscribe(universe);
+            started.set(true);
             logger.info("Momentum scanner live on {} instruments across {} websocket connection(s)",
                     universe.size(), tickerManager.getConnectionCount());
         } catch (Exception | KiteException e) {
-            started.set(false);
-            logger.error("Failed to start momentum scanner", e);
+            logger.error("Momentum universe screen failed", e);
+            retryLater("the screen threw " + e.getClass().getSimpleName());
+        }
+    }
+
+    /**
+     * Re-attempt the screen later. Gives up once the trading window has closed, since a
+     * universe built after that cannot be traded today anyway.
+     */
+    private void retryLater(String reason) {
+        long retrySeconds = props.getUniverseRetrySeconds();
+        if (retrySeconds <= 0) {
+            logger.error("Momentum universe not built: {}. Retries are disabled "
+                    + "(momentum.universe-retry-seconds=0), so the scanner stays idle.", reason);
+            return;
+        }
+        if (pastTradingWindow()) {
+            logger.error("Momentum universe not built: {}. The trading window ({}) has closed, "
+                            + "so no further attempts will be made today.",
+                    reason, props.getTradeToTime());
+            return;
+        }
+        logger.warn("Momentum universe not built: {}. Retrying in {} seconds.", reason, retrySeconds);
+        starter.schedule(this::start, retrySeconds, TimeUnit.SECONDS);
+    }
+
+    private boolean pastTradingWindow() {
+        try {
+            return LocalTime.now(IST).isAfter(LocalTime.parse(props.getTradeToTime()));
+        } catch (Exception e) {
+            // A malformed trade-to-time should not turn into an infinite retry loop.
+            logger.error("Bad momentum.trade-to-time '{}'", props.getTradeToTime(), e);
+            return true;
         }
     }
 
     private List<Instrument> buildUniverse() throws IOException, KiteException {
-        List<Instrument> all = kiteConnect.getInstruments(props.getExchange());
+        List<Instrument> all = instrumentsForExchange();
         Map<String, Instrument> bySymbol = new LinkedHashMap<>();
         for (Instrument inst : all) {
             if (!props.getExchange().equals(inst.exchange)) continue;
@@ -189,6 +205,23 @@ public class MomentumStreamService {
 
         // Screens against the live book: price band plus bid/ask spread.
         return universeBuilder.build(candidates);
+    }
+
+    /**
+     * The exchange dump is a multi-megabyte download and does not change during the day,
+     * so it is fetched once and reused across retries.
+     */
+    private List<Instrument> instrumentsForExchange() throws IOException, KiteException {
+        List<Instrument> cached = instrumentCache;
+        LocalDate today = LocalDate.now(IST);
+        if (cached != null && today.equals(instrumentCacheDate)) {
+            return cached;
+        }
+        List<Instrument> fetched = kiteConnect.getInstruments(props.getExchange());
+        instrumentCache = fetched;
+        instrumentCacheDate = today;
+        logger.info("Fetched {} {} instruments", fetched.size(), props.getExchange());
+        return fetched;
     }
 
     private void subscribe(List<Instrument> universe) {
