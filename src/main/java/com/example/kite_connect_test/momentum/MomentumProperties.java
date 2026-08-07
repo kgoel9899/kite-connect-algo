@@ -100,8 +100,23 @@ public class MomentumProperties {
 
     // ---- execution ---------------------------------------------------------
 
-    /** When true, signals are logged but no order is sent to Kite. Default on for safety. */
-    private boolean dryRun = true;
+    /**
+     * Boot value for the real-orders switch, which is toggled at runtime from the UI.
+     *
+     * False means paper mode: the full trade lifecycle is simulated off the live tick
+     * stream and written to the trade log, but nothing is ever sent to Kite. This is the
+     * default and the only safe way to start, and it is deliberately not something that
+     * can be turned on by accident -- flipping it here is as explicit as clicking the
+     * button, and both paths log loudly.
+     */
+    private boolean realOrdersEnabled = false;
+
+    /**
+     * Slippage assumed on every simulated fill, in percent, always applied against the
+     * position. Paper results with zero slippage flatter the strategy badly at this
+     * timeframe, so the default is deliberately non-zero.
+     */
+    private double paperSlippagePercent = 0.05;
 
     /** Own capital committed per entry. */
     private double capitalPerTrade = 20_000;

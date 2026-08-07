@@ -12,10 +12,18 @@ public class ButtonStatusWebSocketPublisher {
     @Autowired
     private SimpMessagingTemplate messagingTemplate;
 
-    public void notifyButtonStatus(boolean bnfStraddle, boolean emaSellPaper) {
+    public void notifyButtonStatus(boolean bnfStraddle, boolean emaSellPaper, boolean momentumRealOrders) {
         Map<String, Object> status = new HashMap<>();
         status.put("stopBnfStraddle", bnfStraddle);
         status.put("paperEmaSell", emaSellPaper);
+        status.put("momentumRealOrders", momentumRealOrders);
+        messagingTemplate.convertAndSend("/topic/btn-status", status);
+    }
+
+    /** Pushed on its own when the momentum switch is toggled, without touching the rest. */
+    public void notifyMomentumRealOrders(boolean enabled) {
+        Map<String, Object> status = new HashMap<>();
+        status.put("momentumRealOrders", enabled);
         messagingTemplate.convertAndSend("/topic/btn-status", status);
     }
 }

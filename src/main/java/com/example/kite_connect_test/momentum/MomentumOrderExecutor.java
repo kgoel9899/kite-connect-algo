@@ -76,6 +76,19 @@ public class MomentumOrderExecutor implements TickListener {
     private Thread worker;
     private final AtomicBoolean running = new AtomicBoolean(false);
 
+    /**
+     * The one thing standing between this strategy and real money. False means every
+     * order is simulated and only written to the log. Seeded from configuration at boot
+     * and toggled at runtime from the UI; never flipped by any other code path.
+     */
+    private final AtomicBoolean realOrdersEnabled = new AtomicBoolean(false);
+
+    /** Sealed windows for instruments with a simulated order riding on them. */
+    private final BlockingQueue<MomentumCandle> paperCandles = new ArrayBlockingQueue<>(4096);
+    private final java.util.concurrent.atomic.AtomicLong paperOrderSeq = new java.util.concurrent.atomic.AtomicLong();
+    private final LongAdder paperFills = new LongAdder();
+    private final LongAdder paperExits = new LongAdder();
+
     /** token -> instrument metadata, populated by the stream service at subscribe time. */
     private final Map<Long, SymbolRef> symbols = new ConcurrentHashMap<>();
 
@@ -132,8 +145,72 @@ public class MomentumOrderExecutor implements TickListener {
         symbols.put(token, new SymbolRef(exchange, tradingSymbol, tickSize > 0 ? tickSize : DEFAULT_TICK_SIZE));
     }
 
+    // ---- the real/paper switch ---------------------------------------------
+
+    /** True while orders are simulated and only written to the log. */
+    public boolean paperMode() {
+        return !realOrdersEnabled.get();
+    }
+
+    public boolean isRealOrdersEnabled() {
+        return realOrdersEnabled.get();
+    }
+
+    /** Simulated order ids are prefixed so they can never be mistaken for a Kite id. */
+    private static boolean isSimulated(String orderId) {
+        return orderId != null && orderId.startsWith("PAPER-");
+    }
+
+    /**
+     * Whether a trade was opened in paper mode. Checked per trade rather than against the
+     * current mode, because the switch can be flipped mid-session: a trade that was
+     * simulated stays simulated for its whole life, and its PAPER- order ids must never be
+     * sent to Kite.
+     */
+    private static boolean isPaperTrade(MomentumTrade trade) {
+        return isSimulated(trade.getEntryOrderId());
+    }
+
+    private String nextPaperOrderId(String kind) {
+        return "PAPER-" + kind + "-" + paperOrderSeq.incrementAndGet();
+    }
+
+    /**
+     * Turns real order placement on or off at runtime. Both directions are logged at WARN
+     * with the current book position, because this is the single most consequential switch
+     * in the application and it should never be ambiguous afterwards which mode a given
+     * stretch of the log was written in.
+     *
+     * @return the mode actually in force afterwards
+     */
+    public synchronized boolean setRealOrdersEnabled(boolean enable) {
+        boolean was = realOrdersEnabled.getAndSet(enable);
+        if (was == enable) {
+            logger.info("Momentum real orders already {}", enable ? "ENABLED" : "DISABLED");
+            return enable;
+        }
+        if (enable) {
+            logger.warn("*** MOMENTUM REAL ORDERS ENABLED *** Orders will now be sent to Kite. "
+                            + "{} x{} leverage = {} per position, stop {}%, daily cap {}. "
+                            + "{} simulated position(s) and {} simulated resting entry(s) are open "
+                            + "and will NOT be converted to real orders.",
+                    props.getCapitalPerTrade(), props.getLeverage(),
+                    props.getCapitalPerTrade() * props.getLeverage(), props.getStopLossPercent(),
+                    props.getMaxOrdersPerDay(), openTrades.size(), entryPending.size());
+        } else {
+            logger.warn("*** MOMENTUM REAL ORDERS DISABLED *** Back to paper. {} real position(s) "
+                            + "and {} real resting entry(s) are still live at the exchange and are "
+                            + "NOT closed by this switch -- square them off yourself if that is what "
+                            + "you intended.",
+                    openTrades.size(), entryPending.size());
+        }
+        MomentumTradeLog.modeChanged(enable, openTrades.size(), entryPending.size());
+        return enable;
+    }
+
     public synchronized void start() {
         if (!running.compareAndSet(false, true)) return;
+        realOrdersEnabled.set(props.isRealOrdersEnabled());
         queue = new ArrayBlockingQueue<>(props.getSignalQueueCapacity());
         permits = props.getOrdersPerSecond();
         lastRefillNs = System.nanoTime();
@@ -141,9 +218,10 @@ public class MomentumOrderExecutor implements TickListener {
         worker = new Thread(this::loop, "momentum-order-executor");
         worker.setDaemon(true);
         worker.start();
-        logger.info("MomentumOrderExecutor started: dryRun={}, {} x{} leverage = {} per position, "
+        logger.warn("MomentumOrderExecutor started in {} mode. {} x{} leverage = {} per position, "
                         + "stop {}% below the window high{}, square-off {}, {} entries/s, daily cap {}",
-                props.isDryRun(), props.getCapitalPerTrade(), props.getLeverage(),
+                paperMode() ? "PAPER (nothing is sent to Kite)" : "REAL",
+                props.getCapitalPerTrade(), props.getLeverage(),
                 props.getCapitalPerTrade() * props.getLeverage(), props.getStopLossPercent(),
                 props.isTrailStop() ? " (trailing every window)" : " (fixed)",
                 props.getSquareOffTime(), props.getOrdersPerSecond(), props.getMaxOrdersPerDay());
@@ -172,12 +250,102 @@ public class MomentumOrderExecutor implements TickListener {
      * map lookup that misses for all but the handful of instruments we actually hold.
      */
     public void onWindowClosed(MomentumCandle candle) {
-        if (!props.isTrailStop()) return;
-        if (openTrades.containsKey(candle.getInstrumentToken())) {
+        long token = candle.getInstrumentToken();
+        boolean interested = entryPending.containsKey(token) || openTrades.containsKey(token);
+        if (!interested) return;
+
+        if (paperMode()) {
+            // Every window matters when simulating: one of them is where the entry filled
+            // or the stop was hit, so these are queued in order rather than coalesced.
+            if (!paperCandles.offer(candle)) {
+                logger.warn("Paper candle queue full, dropped window for token {}", token);
+            }
+        } else if (props.isTrailStop() && openTrades.containsKey(token)) {
             // Coalescing: if several windows close before the executor gets to them, only
             // the newest is worth acting on.
-            pendingTrails.put(candle.getInstrumentToken(), candle);
+            pendingTrails.put(token, candle);
         }
+    }
+
+    // ---- paper simulation ---------------------------------------------------
+
+    /**
+     * Replays the same lifecycle against completed windows instead of the exchange, so
+     * paper mode produces a full trade log -- fills, stops, trails, exits and P&L -- rather
+     * than a list of signals nothing ever happened to.
+     *
+     * Fills are taken at the order's own trigger with slippage applied against the
+     * position. Entry is checked before the stop within the same window, so a window that
+     * spikes through the entry and then collapses through the stop records both. That is
+     * the pessimistic reading and the one least likely to flatter the strategy.
+     */
+    private void processPaperCandles() {
+        MomentumCandle candle;
+        while ((candle = paperCandles.poll()) != null) {
+            long token = candle.getInstrumentToken();
+
+            MomentumTrade pending = entryPending.get(token);
+            if (pending != null && pending.getState() == MomentumTrade.State.ENTRY_PENDING) {
+                boolean hit = pending.isBuy()
+                        ? candle.getHigh() >= pending.getEntryTrigger()
+                        : candle.getLow() <= pending.getEntryTrigger();
+                if (hit) {
+                    double fill = slipAgainst(pending.getEntryTrigger(), pending.isBuy());
+                    pending.onEntryFilled(fill, pending.getRequestedQuantity(), candle.getEndTimeMs());
+                    entryPending.remove(token);
+                    openTrades.put(token, pending);
+                    filled.increment();
+                    paperFills.increment();
+                    MomentumTradeLog.entryFilled(pending);
+                    stopsToPlace.offer(pending);
+                    // Place the stop now rather than next loop, so it can be tested against
+                    // this very window below.
+                    placeQueuedStops();
+                }
+            }
+
+            MomentumTrade open = openTrades.get(token);
+            if (open == null || open.getState() != MomentumTrade.State.OPEN) continue;
+            if (open.getStopOrderId() == null) continue;
+
+            boolean stopHit = open.isBuy()
+                    ? candle.getLow() <= open.getStopTrigger()
+                    : candle.getHigh() >= open.getStopTrigger();
+            if (stopHit) {
+                // Exiting a long sells, so slippage works against us downwards.
+                double fill = slipAgainst(open.getStopTrigger(), !open.isBuy());
+                paperExits.increment();
+                closeTrade(open, open.getStopOrderId(), fill, open.getFilledQuantity(), "STOP_LOSS");
+                continue;
+            }
+
+            if (props.isTrailStop()) {
+                SymbolRef ref = symbols.get(token);
+                if (ref == null) continue;
+                double proposed = stopTriggerFor(open, candle.getHigh(), candle.getLow(), ref);
+                if (stopImproves(open.isBuy(), proposed, open.getStopTrigger())) {
+                    double from = open.getStopTrigger();
+                    open.onStopTrailed(proposed);
+                    stopsTrailed.increment();
+                    MomentumTradeLog.stopTrailed(open, from,
+                            open.isBuy() ? candle.getHigh() : candle.getLow());
+                }
+            }
+        }
+    }
+
+    /**
+     * Applies the assumed slippage in the direction that costs the position: worse when
+     * buying, worse when selling. Paper results at zero slippage are not worth having at
+     * this timeframe.
+     */
+    double slipAgainstForTest(double price, boolean buying) {
+        return slipAgainst(price, buying);
+    }
+
+    private double slipAgainst(double price, boolean buying) {
+        double pct = props.getPaperSlippagePercent() / 100.0;
+        return Math.round(price * (buying ? 1 + pct : 1 - pct) * 100.0) / 100.0;
     }
 
     private void loop() {
@@ -185,6 +353,7 @@ public class MomentumOrderExecutor implements TickListener {
             try {
                 MomentumSignal signal = queue.poll(250, TimeUnit.MILLISECONDS);
                 if (signal != null) handleSignal(signal);
+                processPaperCandles();
                 placeQueuedStops();
                 applyPendingTrails();
                 sweepStalePendingOrders();
@@ -271,13 +440,18 @@ public class MomentumOrderExecutor implements TickListener {
             return;
         }
 
-        if (props.isDryRun()) {
-            trade.onEntryPlaced("DRYRUN", triggerPrice, limitPrice, qty);
-            MomentumTradeLog.entryPlaced(trade);
-            trade.onAborted("dry run, no order sent");
+        if (paperMode()) {
+            // Rest a simulated order and let it live out the same lifecycle. Aborting here
+            // would leave the log full of signals and no fills, stops or P&L, which is
+            // precisely the thing paper mode exists to produce.
+            String paperId = nextPaperOrderId("ENTRY");
+            trade.onEntryPlaced(paperId, triggerPrice, limitPrice, qty);
+            tradesByOrderId.put(paperId, trade);
+            entryPending.put(token, trade);
             placed.increment();
             lastOrderAtMs.put(token, System.currentTimeMillis());
             ordersToday.merge(token, 1, Integer::sum);
+            MomentumTradeLog.entryPlaced(trade);
             return;
         }
 
@@ -323,8 +497,10 @@ public class MomentumOrderExecutor implements TickListener {
             double trigger = stopTriggerFor(trade, trade.getSignalCandleHigh(), trade.getSignalCandleLow(), ref);
             double limit = stopLimitFor(trigger, ref, trade.isBuy());
 
-            if (props.isDryRun()) {
-                trade.onStopPlaced("DRYRUN", trigger);
+            if (paperMode()) {
+                String paperId = nextPaperOrderId("STOP");
+                trade.onStopPlaced(paperId, trigger);
+                tradesByOrderId.put(paperId, trade);
                 MomentumTradeLog.stopPlaced(trade);
                 continue;
             }
@@ -369,6 +545,7 @@ public class MomentumOrderExecutor implements TickListener {
             MomentumTrade trade = openTrades.get(token);
             if (trade == null || trade.getState() != MomentumTrade.State.OPEN) continue;
             if (trade.getStopOrderId() == null) continue;   // stop not placed yet
+            if (isPaperTrade(trade)) continue;              // simulated: driven by processPaperCandles
 
             SymbolRef ref = symbols.get(token);
             if (ref == null) continue;
@@ -377,7 +554,7 @@ public class MomentumOrderExecutor implements TickListener {
             double current = trade.getStopTrigger();
             if (!stopImproves(trade.isBuy(), proposed, current)) continue;
 
-            if (props.isDryRun()) {
+            if (paperMode()) {
                 double from = current;
                 trade.onStopTrailed(proposed);
                 stopsTrailed.increment();
@@ -501,9 +678,14 @@ public class MomentumOrderExecutor implements TickListener {
     private void squareOff(MomentumTrade trade) {
         SymbolRef ref = symbols.get(trade.getInstrumentToken());
         if (ref == null) return;
-        if (props.isDryRun()) {
-            double ltp = tickerManager.getLtpOrElse(trade.getInstrumentToken(), trade.getEntryPrice());
-            closeTrade(trade, "DRYRUN", ltp, trade.getFilledQuantity(), "SQUARE_OFF");
+        // A trade opened in paper stays in paper even if the switch was flipped since.
+        if (paperMode() || isPaperTrade(trade)) {
+            double ltp = tickerManager == null
+                    ? trade.getEntryPrice()
+                    : tickerManager.getLtpOrElse(trade.getInstrumentToken(), trade.getEntryPrice());
+            paperExits.increment();
+            closeTrade(trade, nextPaperOrderId("EXIT"), slipAgainst(ltp, !trade.isBuy()),
+                    trade.getFilledQuantity(), "SQUARE_OFF");
             return;
         }
         // Cancel the resting stop first, or the square-off would leave a live sell order
@@ -638,7 +820,8 @@ public class MomentumOrderExecutor implements TickListener {
 
     private void cancelOrder(String orderId, MomentumTrade trade, String reason) {
         entryPending.remove(trade.getInstrumentToken());
-        if (props.isDryRun() || orderId == null || orderId.isEmpty() || "DRYRUN".equals(orderId)) {
+        if (paperMode() || orderId == null || orderId.isEmpty() || isSimulated(orderId)) {
+            // Nothing to cancel at the exchange; just record the outcome.
             trade.onAborted(reason);
             MomentumTradeLog.aborted(trade);
             return;
@@ -813,7 +996,10 @@ public class MomentumOrderExecutor implements TickListener {
             charges += MomentumTradeLog.chargesFor(t).total();
         }
         m.put("running", running.get());
-        m.put("dryRun", props.isDryRun());
+        m.put("realOrdersEnabled", realOrdersEnabled.get());
+        m.put("paperFills", paperFills.sum());
+        m.put("paperExits", paperExits.sum());
+        m.put("mode", paperMode() ? "PAPER (logging only)" : "REAL");
         m.put("capitalPerTrade", props.getCapitalPerTrade());
         m.put("leverage", props.getLeverage());
         m.put("positionValue", props.getCapitalPerTrade() * props.getLeverage());
@@ -850,7 +1036,8 @@ public class MomentumOrderExecutor implements TickListener {
             gross += t.grossPnl();
             charges += MomentumTradeLog.chargesFor(t).total();
         }
-        return "signals=" + received.sum() + " placed=" + placed.sum() + " filled=" + filled.sum()
+        return (paperMode() ? "PAPER " : "REAL ")
+                + "signals=" + received.sum() + " placed=" + placed.sum() + " filled=" + filled.sum()
                 + " stops=" + stopsPlaced.sum() + " trails=" + stopsTrailed.sum()
                 + " closed=" + closedTrades.size() + " open=" + openTrades.size()
                 + " pending=" + entryPending.size()

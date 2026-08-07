@@ -42,7 +42,7 @@ public final class MomentumTradeLog {
             "qtyRequested", "qtyFilled", "entryValue",
             "initialStop", "finalStop", "trailCount", "initialRiskPct",
             "exitOrderId", "exitTime", "exitPrice", "qtyExited", "exitValue", "exitReason",
-            "holdingSeconds", "grossPnl", "pnlPct", "charges", "netPnl", "state");
+            "holdingSeconds", "grossPnl", "pnlPct", "charges", "netPnl", "state", "mode");
 
     private MomentumTradeLog() { }
 
@@ -114,13 +114,20 @@ public final class MomentumTradeLog {
         MomentumCharges.Breakdown charges = chargesFor(t);
         double gross = t.grossPnl();
         double net = gross - charges.total();
-        EVENTS.info("[{}] EXIT     {} x{} at {} ({}) | entry {} at {} | held {}s | "
+        EVENTS.info("[{}] EXIT     {} {} x{} at {} ({}) | entry {} at {} | held {}s | "
                         + "gross {} ({}%) charges {} net {}",
-                t.getTradeId(), t.getTradingSymbol(), t.getExitQuantity(), t.getExitPrice(),
+                t.getTradeId(), isSimulated(t) ? "[PAPER]" : "[REAL]", t.getTradingSymbol(), t.getExitQuantity(), t.getExitPrice(),
                 t.getExitReason(), t.getEntryPrice(), clock(t.getEntryFilledAtMs()),
                 t.holdingSeconds(), fmt(gross), fmt(t.pnlPercent()),
                 fmt(charges.total()), fmt(net));
         csv(t, charges, gross, net);
+    }
+
+    /** Records the real/paper switch in the trade log itself, so a later reader of the
+     *  file can tell which mode any given stretch of trades was written in. */
+    public static void modeChanged(boolean realEnabled, int openPositions, int pendingEntries) {
+        EVENTS.warn("MODE     switched to {} | {} open position(s), {} resting entry(s) at the time",
+                realEnabled ? "REAL ORDERS" : "PAPER (logging only)", openPositions, pendingEntries);
     }
 
     public static void note(String tradeId, String message, Object... args) {
@@ -164,7 +171,10 @@ public final class MomentumTradeLog {
                 fmt(t.pnlPercent()),
                 fmt(charges.total()),
                 fmt(net),
-                t.getState().name()));
+                t.getState().name(),
+                // Inferred from the order id so a mixed file can always be split back
+                // into simulated and real trades.
+                isSimulated(t) ? "PAPER" : "REAL"));
     }
 
     public static MomentumCharges.Breakdown chargesFor(MomentumTrade t) {
@@ -193,6 +203,12 @@ public final class MomentumTradeLog {
 
     public static void header() {
         TRADES.info(CSV_HEADER);
+    }
+
+    /** Simulated orders carry a PAPER- prefixed id that Kite could never produce. */
+    private static boolean isSimulated(MomentumTrade t) {
+        String id = t.getEntryOrderId();
+        return id != null && id.startsWith("PAPER-");
     }
 
     private static String fmt(double v) {

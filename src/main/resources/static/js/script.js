@@ -252,6 +252,45 @@ function stopBnfStraddle() {
     });
 }
 
+// Reflects the momentum switch. Real mode is styled loudly on purpose: it is the one
+// button on this page that can move actual money.
+function renderMomentumButton(enabled) {
+  const btn = document.getElementById("momentumRealOrders");
+  if (!btn) return;
+  btn.dataset.enabled = enabled ? "true" : "false";
+  btn.textContent = enabled
+    ? "Momentum: REAL ORDERS LIVE (click to stop)"
+    : "Momentum: PAPER (click to enable REAL orders)";
+  btn.style.backgroundColor = enabled ? "#c0392b" : "";
+  btn.style.color = enabled ? "#fff" : "";
+}
+
+function toggleMomentumRealOrders() {
+  const btn = document.getElementById("momentumRealOrders");
+  const enabling = btn.dataset.enabled !== "true";
+
+  if (enabling && !confirm(
+      "Enable REAL momentum orders?\n\n" +
+      "Orders will be sent to Kite from the next signal. " +
+      "Positions already simulated will NOT be converted to real ones.")) {
+    return;
+  }
+
+  btn.disabled = true;
+  fetch('/api/strategy/momentum-real-orders?enabled=' + enabling, { method: 'POST' })
+    .then(res => {
+      if (!res.ok) {
+        return res.text().then(msg => { alert("Failed to switch momentum mode: " + msg); });
+      }
+      return res.text().then(msg => {
+        renderMomentumButton(enabling);
+        alert(msg);
+      });
+    })
+    .catch(err => alert("Error: " + err))
+    .finally(() => { btn.disabled = false; });
+}
+
 function paperEmaSell() {
   const btn = document.getElementById("paperEmaSell");
   btn.disabled = true; // disable immediately
@@ -317,6 +356,9 @@ function connectWebSocket() {
       }
       if (status.paperEmaSell) {
         document.getElementById("paperEmaSell").disabled = true;
+      }
+      if (status.momentumRealOrders !== undefined) {
+        renderMomentumButton(status.momentumRealOrders);
       }
     });
 

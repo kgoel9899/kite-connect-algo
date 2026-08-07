@@ -1,6 +1,7 @@
 package com.example.kite_connect_test.controller;
 
 import com.example.kite_connect_test.dto.ClientTradeUpdateDto;
+import com.example.kite_connect_test.momentum.MomentumOrderExecutor;
 import com.example.kite_connect_test.websocket.publisher.AuthWebSocketPublisher;
 import com.example.kite_connect_test.service.NiftyStrategyService;
 import com.example.kite_connect_test.dto.ClientTradeDto;
@@ -30,8 +31,28 @@ public class KiteController {
     private AuthWebSocketPublisher authWebSocketPublisher;
     @Autowired
     private ButtonStatusWebSocketPublisher buttonStatusWebSocketPublisher;
+    @Autowired
+    private MomentumOrderExecutor momentumOrderExecutor;
 
     private boolean authenticated = false;
+
+    /**
+     * Turns real order placement on or off for the momentum strategy. It starts and stays
+     * in paper mode until this is called with enabled=true; nothing else can flip it.
+     */
+    @PostMapping("/momentum-real-orders")
+    public ResponseEntity<String> setMomentumRealOrders(@RequestParam boolean enabled) {
+        boolean now = momentumOrderExecutor.setRealOrdersEnabled(enabled);
+        buttonStatusWebSocketPublisher.notifyMomentumRealOrders(now);
+        return ResponseEntity.ok(now
+                ? "Momentum is now placing REAL orders."
+                : "Momentum is back to paper mode; orders are only logged.");
+    }
+
+    @GetMapping("/momentum-real-orders")
+    public ResponseEntity<Map<String, Object>> momentumRealOrders() {
+        return ResponseEntity.ok(Map.of("enabled", momentumOrderExecutor.isRealOrdersEnabled()));
+    }
 
     @GetMapping("/login")
     public void login(HttpServletResponse response) throws IOException {
@@ -116,7 +137,8 @@ public class KiteController {
     @MessageMapping("/client-ready")
     public void clientReady() {
         authWebSocketPublisher.notifyAuthStatus(authenticated);
-        buttonStatusWebSocketPublisher.notifyButtonStatus(strategyService.isBnfStraddleStopped(), strategyService.isEmaSellOnPaper());
+        buttonStatusWebSocketPublisher.notifyButtonStatus(strategyService.isBnfStraddleStopped(),
+                strategyService.isEmaSellOnPaper(), momentumOrderExecutor.isRealOrdersEnabled());
     }
 
     @GetMapping("/trades")
