@@ -1,0 +1,148 @@
+package com.example.kite_connect_test.momentum;
+
+import lombok.Data;
+import org.springframework.boot.context.properties.ConfigurationProperties;
+import org.springframework.stereotype.Component;
+
+import java.util.ArrayList;
+import java.util.List;
+
+/**
+ * All tunables for the 30-second momentum scanner. Bound from `momentum.*` in
+ * application.properties so nothing here needs a recompile to change.
+ */
+@Component
+@ConfigurationProperties(prefix = "momentum")
+@Data
+public class MomentumProperties {
+
+    /** Master switch. When false the scanner subscribes to nothing and never runs. */
+    private boolean enabled = false;
+
+    /** Candle width. 30s per the strategy definition. */
+    private long bucketMillis = 30_000;
+
+    /**
+     * How long after a bucket ends we keep accepting ticks stamped inside it.
+     * The user requirement is "close at system-clock 31s", i.e. 1000ms of grace
+     * on a 30s bucket. Ticks for the bucket that show up after this are dropped.
+     */
+    private long graceMillis = 1_000;
+
+    /** How often each shard thread checks for buckets whose deadline has passed. */
+    private long sweepIntervalMillis = 50;
+
+    /**
+     * Exchange timestamps further than this from the local clock are treated as
+     * garbage and the arrival time is used instead. Also catches an unsynced local clock.
+     */
+    private long maxClockSkewMillis = 60_000;
+
+    /** Number of aggregation shards (threads). Tokens are pinned to a shard by token id. */
+    private int shards = 4;
+
+    /** Per-shard inbound queue capacity. shards * this = total tick buffer. */
+    private int shardQueueCapacity = 32_768;
+
+    /** Completed candles retained per token, for the debug endpoints. */
+    private int historyPerToken = 20;
+
+    // ---- signal thresholds -------------------------------------------------
+
+    /** Minimum absolute move of the completed candle, in percent. */
+    private double minMovePercent = 2.0;
+
+    /** Current candle volume must be >= this multiple of the previous candle's volume. */
+    private double volumeMultiple = 2.0;
+
+    /** How the "moved 2%" is measured. */
+    private MoveBasis moveBasis = MoveBasis.CLOSE_OPEN;
+
+    /** Which direction fires an order. */
+    private Direction tradeDirection = Direction.UP_ONLY;
+
+    /** A candle with fewer ticks than this is ignored (illiquid / single print). */
+    private int minTicksPerCandle = 3;
+
+    /** Previous candle must have at least this much volume for the ratio to mean anything. */
+    private long minPreviousVolume = 1;
+
+    /**
+     * Require the previous candle to be the immediately preceding bucket. If the
+     * stock did not trade at all in that bucket there is no valid baseline, so no signal.
+     */
+    private boolean requireContiguousPreviousCandle = true;
+
+    // ---- execution ---------------------------------------------------------
+
+    /** When true, signals are logged but no order is sent to Kite. Default on for safety. */
+    private boolean dryRun = true;
+
+    /** Rupee notional per entry. Quantity = floor(notional / price), min 1. */
+    private double notionalPerTrade = 25_000;
+
+    /** MIS (intraday) vs CNC. */
+    private boolean intraday = true;
+
+    /** Orders per second handed to Kite. Kite's hard cap is 10/s shared with every other REST call. */
+    private double ordersPerSecond = 5;
+
+    /** Skip a signal for the same token if one fired within this many seconds. */
+    private long perTokenCooldownSeconds = 300;
+
+    /** Max entries per symbol per day. */
+    private int maxOrdersPerSymbolPerDay = 1;
+
+    /** Max entries across the whole universe per day. */
+    private int maxOrdersPerDay = 50;
+
+    /** A signal older than this by the time the executor reaches it is dropped, not chased. */
+    private long maxSignalAgeMillis = 3_000;
+
+    /** Pending signal queue capacity. */
+    private int signalQueueCapacity = 2_000;
+
+    /** No entries before this time (HH:mm, IST). Skips the opening auction noise. */
+    private String tradeFromTime = "09:20";
+
+    /** No entries after this time (HH:mm, IST). */
+    private String tradeToTime = "15:10";
+
+    // ---- universe ----------------------------------------------------------
+
+    /** Hard cap on subscribed symbols. */
+    private int maxSymbols = 1000;
+
+    /** Exchange to scan when symbols is empty. */
+    private String exchange = "NSE";
+
+    /**
+     * Segments to include when auto-building the universe. The instrument dump does not
+     * carry the NSE series code, so this plus instrument_type=EQ is the available filter;
+     * it keeps cash equities and excludes indices.
+     */
+    private List<String> allowedSegments = new ArrayList<>(List.of("NSE"));
+
+    /**
+     * Explicit universe, e.g. momentum.symbols=RELIANCE,INFY,TCS. Strongly preferred:
+     * the auto-built fallback can only truncate alphabetically, which is not a liquidity
+     * ranking, and a 2%-in-30s rule on illiquid names is mostly noise.
+     */
+    private List<String> symbols = new ArrayList<>();
+
+    /** Tokens handed to the ticker per subscribe call. Kite rejects oversized frames. */
+    private int subscribeBatchSize = 250;
+
+    public enum MoveBasis {
+        /** (close - open) / open. The move that actually persisted to the end of the candle. */
+        CLOSE_OPEN,
+        /** max(|high-open|, |low-open|) / open. Fires on a spike even if it round-tripped. */
+        EXTREME_FROM_OPEN
+    }
+
+    public enum Direction {
+        UP_ONLY,
+        DOWN_ONLY,
+        BOTH
+    }
+}
