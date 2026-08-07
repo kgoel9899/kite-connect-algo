@@ -212,6 +212,8 @@ public class MomentumAggregator {
         long highestSealedBucket = Long.MIN_VALUE;
         /** Running day volume, used to derive per-candle volume as a delta. */
         long lastCumulativeVolume = -1;
+        /** Bucket of the most recent tick seen, to detect feed gaps. */
+        long lastTickBucket = Long.MIN_VALUE;
         final Deque<MomentumCandle> history = new ArrayDeque<>();
     }
 
@@ -315,6 +317,7 @@ public class MomentumAggregator {
             } else {
                 target.markVolumeUnreliable();
             }
+            if (bucket > st.lastTickBucket) st.lastTickBucket = bucket;
         }
 
         /** A tick for a newer bucket arrived: move current into the grace slot and open a new one. */
@@ -330,6 +333,13 @@ public class MomentumAggregator {
             st.current = new MomentumCandle(e.instrumentToken(), bucket, props.getBucketMillis(),
                     e.lastPrice(), e.exchangeTimeMs());
             if (st.lastCumulativeVolume < 0) {
+                st.current.markVolumeUnreliable();
+            }
+            if (st.lastTickBucket != Long.MIN_VALUE && bucket > st.lastTickBucket + 1) {
+                // We skipped at least one whole bucket. Either the feed dropped out (a
+                // reconnect, a stall) or the stock simply did not trade. Either way the
+                // cumulative-volume delta on this tick covers the entire gap and would
+                // land wholly inside this candle, faking a volume spike. Do not trade it.
                 st.current.markVolumeUnreliable();
             }
         }

@@ -274,6 +274,37 @@ class MomentumAggregatorTest {
         assertEquals(b0, history.get(0).getStartTimeMs());
     }
 
+    /**
+     * After a gap in the feed the next tick's cumulative-volume delta covers the whole
+     * gap. That must not be read as a volume spike in the candle it lands in.
+     */
+    @Test
+    void candleAfterAFeedGapIsNotTradedOn() throws Exception {
+        long b0 = nextBucketStart();
+        long b1 = b0 + BUCKET_MS;
+        // b2 is skipped entirely: nothing arrives for it.
+        long b3 = b0 + 3 * BUCKET_MS;
+
+        sleepUntil(b0 + 50);
+        aggregator.ingest(TOKEN, 100.0, 10_000, b0 + 50);
+
+        sleepUntil(b1 + 50);
+        aggregator.ingest(TOKEN, 100.0, 10_100, b1 + 50);
+
+        // Feed comes back at B3 having missed B2; 5000 shares traded meanwhile.
+        sleepUntil(b3 + 50);
+        aggregator.ingest(TOKEN, 100.0, 15_100, b3 + 50);
+        aggregator.ingest(TOKEN, 105.0, 15_200, b3 + 800);
+
+        sleepUntil(b3 + BUCKET_MS + GRACE_MS + 400);
+
+        MomentumCandle b3Candle = aggregator.getHistory(TOKEN).stream()
+                .filter(c -> c.getStartTimeMs() == b3)
+                .findFirst().orElseThrow();
+        assertFalse(b3Candle.isVolumeReliable(), "gap-spanning volume must be flagged");
+        assertTrue(signals.isEmpty(), "a +5% move on gap-inflated volume must not fire: " + signals);
+    }
+
     /** The first candle after subscribing has no volume baseline and must not trade. */
     @Test
     void firstCandleIsMarkedVolumeUnreliable() throws Exception {
