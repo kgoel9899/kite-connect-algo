@@ -74,6 +74,43 @@ public class StrategyUtil {
             return "";
         }
     }
+    /**
+     * Places a pending stop order for an ENTRY, i.e. a buy that rests until price trades
+     * up through the trigger (or a sell that rests until price trades down through it).
+     *
+     * Distinct from {@link #placeRealSLOrder} which inverts the side because it exits an
+     * existing leg. A plain LIMIT order cannot be used here: a buy limit above the market
+     * is marketable and fills immediately, which is the opposite of pending.
+     *
+     * @param triggerPrice level at which the order activates
+     * @param limitPrice   worst price accepted once triggered; keep it a little beyond the
+     *                     trigger or a fast move will leave the order unfilled
+     */
+    public static String placeRealEntrySLOrder(String exchange, String tradingSymbol,
+                                               boolean isBuy, boolean intraday,
+                                               double triggerPrice, double limitPrice, int qty,
+                                               KiteConnect kiteConnect) {
+        OrderParams params = new OrderParams();
+        params.exchange = exchange;
+        params.tradingsymbol = tradingSymbol;
+        params.transactionType = isBuy ? Constants.TRANSACTION_TYPE_BUY : Constants.TRANSACTION_TYPE_SELL;
+        params.orderType = Constants.ORDER_TYPE_SL;
+        if(intraday) params.product = Constants.PRODUCT_MIS;
+        else params.product = Constants.PRODUCT_CNC;
+        params.triggerPrice = triggerPrice;
+        params.price = limitPrice;
+        params.quantity = qty;
+        params.validity = Constants.VALIDITY_DAY;
+        params.tag = "momentum15s";
+        try {
+            Order response = kiteConnect.placeOrder(params, Constants.VARIETY_REGULAR);
+            return response.orderId;
+        } catch (Exception | KiteException e) {
+            logger.error("Could not place entry SL order for {} trigger {} limit {} qty {}. ",
+                    tradingSymbol, triggerPrice, limitPrice, qty, e);
+            return "";
+        }
+    }
     public static String placeRealLimitOrder(String exchange, String tradingSymbol,
                                              boolean isBuy, boolean intraday,
                                              double limitPrice, int qty,

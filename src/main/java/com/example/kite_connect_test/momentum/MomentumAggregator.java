@@ -406,6 +406,8 @@ public class MomentumAggregator {
                 candle.getStartTimeMs(),
                 move,
                 candle.getClose(),
+                candle.getHigh(),
+                candle.getLow(),
                 candle.getVolume(),
                 previous.getVolume(),
                 System.currentTimeMillis());

@@ -67,6 +67,15 @@ public class MomentumController {
         }).toList());
     }
 
+    /** Entry orders resting at the exchange, and the positions that have actually filled. */
+    @GetMapping("/orders")
+    public Map<String, Object> orders() {
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("pending", orderExecutor.getPendingOrders().values());
+        m.put("open", orderExecutor.getOpenPositions().values());
+        return m;
+    }
+
     /** The instruments the startup screen selected, so the filter can be sanity-checked. */
     @GetMapping("/universe")
     public Map<String, Object> universe() {

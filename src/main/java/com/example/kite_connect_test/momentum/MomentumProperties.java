@@ -87,14 +87,51 @@ public class MomentumProperties {
     /** When true, signals are logged but no order is sent to Kite. Default on for safety. */
     private boolean dryRun = true;
 
-    /** Rupee notional per entry. Quantity = floor(notional / price), min 1. */
-    private double notionalPerTrade = 25_000;
+    /** Own capital committed per entry. */
+    private double capitalPerTrade = 20_000;
+
+    /**
+     * Intraday leverage assumed when sizing. Position value = capital x leverage, so the
+     * default puts up 20,000 of margin for a 1,00,000 position.
+     *
+     * This is only a sizing assumption. Kite's actual MIS multiplier varies by stock and
+     * is often below 5x, so the real margin requirement is verified against Kite before
+     * every order and the trade is skipped if the funds are not there.
+     */
+    private double leverage = 5;
 
     /** MIS (intraday) vs CNC. */
     private boolean intraday = true;
 
-    /** Orders per second handed to Kite. Kite's hard cap is 10/s shared with every other REST call. */
-    private double ordersPerSecond = 5;
+    /**
+     * How far above the window's high the buy trigger is placed, in percent. Too tight
+     * and noise triggers it; too wide and the move is over before you are filled.
+     */
+    private double triggerBufferPercent = 0.05;
+
+    /**
+     * How far beyond the trigger the limit price sits, in percent. This is the maximum
+     * slippage accepted on the breakout; without it a fast move triggers the order and
+     * leaves it unfilled.
+     */
+    private double limitBufferPercent = 0.30;
+
+    /**
+     * Cancel a pending entry that has not triggered within this many seconds. A 15-second
+     * momentum burst is stale almost immediately, and a stop order left resting can fire
+     * hours later on a completely unrelated move. 0 leaves orders resting until square-off.
+     */
+    private long pendingOrderTtlSeconds = 60;
+
+    /** How often untriggered pending orders are checked against the TTL. */
+    private long pendingSweepIntervalSeconds = 5;
+
+    /**
+     * Entries handed to Kite per second. Each entry costs about three REST calls (two for
+     * the margin check, one for the order) against Kite's shared 10 requests/second budget,
+     * hence the low default.
+     */
+    private double ordersPerSecond = 2;
 
     /** Skip a signal for the same token if one fired within this many seconds. */
     private long perTokenCooldownSeconds = 300;

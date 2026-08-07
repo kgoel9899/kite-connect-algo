@@ -453,6 +453,14 @@ public class TickerManager {
         return latestTicks.get(token).getLtp();
     }
 
+    /** Null-safe LTP for callers that must not blow up on an unsubscribed token. */
+    public double getLtpOrElse(long token, double fallback) {
+        MyOHLC ohlc = latestTicks.get(token);
+        if (ohlc == null) return fallback;
+        double ltp = ohlc.getLtp();
+        return ltp > 0 ? ltp : fallback;
+    }
+
     public double getAvg(long token) {
         return latestTicks.get(token).getAvg();
     }

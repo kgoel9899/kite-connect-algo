@@ -103,6 +103,9 @@ public class MomentumStreamService {
             return;
         }
         aggregator.setSignalSink(orderExecutor::submit);
+        // Entry orders rest at the exchange, so fills come back asynchronously as order
+        // updates rather than as a return value from placeOrder.
+        tickerManager.addListener(orderExecutor);
         poll = starter.scheduleWithFixedDelay(this::tick, POLL_SECONDS, POLL_SECONDS, TimeUnit.SECONDS);
         logger.info("Momentum scanner armed: will start {}s after application startup, "
                         + "once the websocket is up and the screen finds a live book",
@@ -267,7 +270,7 @@ public class MomentumStreamService {
     private void subscribe(List<Instrument> universe) {
         for (Instrument inst : universe) {
             tokenToSymbol.put(inst.instrument_token, inst.tradingsymbol);
-            orderExecutor.registerSymbol(inst.instrument_token, inst.exchange, inst.tradingsymbol);
+            orderExecutor.registerSymbol(inst.instrument_token, inst.exchange, inst.tradingsymbol, inst.tick_size);
         }
         int batch = Math.max(1, props.getSubscribeBatchSize());
         ArrayList<Long> chunk = new ArrayList<>(batch);
