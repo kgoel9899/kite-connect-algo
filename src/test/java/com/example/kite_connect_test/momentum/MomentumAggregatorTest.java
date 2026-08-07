@@ -33,7 +33,6 @@ class MomentumAggregatorTest {
         // Sized here rather than per-test: the queue is built in start(), which the
         // aggregator does below, so a later setter would not be picked up.
         props.setQueueCapacity(200_000);
-        props.setMinTicksPerCandle(1);
         props.setMinMovePercent(2.0);
         props.setVolumeMultiple(2.0);
         props.setTradeDirection(MomentumProperties.Direction.BOTH);

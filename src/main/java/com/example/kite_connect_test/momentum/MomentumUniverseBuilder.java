@@ -20,7 +20,7 @@ import java.util.Map;
  * priced in a sane band and quoting a tight enough bid/ask to be tradeable with a
  * market order.
  *
- * Runs once inside the startup buffer. It costs one /quote call per 500 instruments
+ * Runs once at the configured build time. It costs one /quote call per 500 instruments
  * at Kite's 1 request/second limit for that endpoint, so the whole NSE equity list is
  * about five calls and six seconds.
  *

@@ -40,6 +40,9 @@ public class MomentumController {
         Map<String, Object> m = new LinkedHashMap<>();
         m.put("enabled", props.isEnabled());
         m.put("started", streamService.isStarted());
+        m.put("armed", streamService.isArmed());
+        m.put("signalsLiveAt", MomentumTradeLog.time(streamService.getSignalsArmedAtMs()));
+        m.put("signalsSuppressedDuringWarmup", streamService.getSuppressedDuringWarmup());
         m.put("universeSize", streamService.universe().size());
         m.put("ticker", tickerManager.connectionStats());
         m.put("aggregator", aggregator.stats());

@@ -28,6 +28,7 @@ import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.LongAdder;
 import java.util.stream.Collectors;
 
 /**
@@ -71,11 +72,13 @@ public class MomentumStreamService {
 
     private final AtomicBoolean started = new AtomicBoolean(false);
     private final Map<Long, String> tokenToSymbol = new ConcurrentHashMap<>();
-    private final long applicationStartMs = System.currentTimeMillis();
     private volatile List<Instrument> instrumentCache;
     private volatile LocalDate instrumentCacheDate;
     private volatile long lastAttemptMs = 0;
     private volatile ScheduledFuture<?> poll;
+    /** Signals before this instant are dropped; 0 means the universe is not up yet. */
+    private volatile long signalsArmedAtMs = 0;
+    private final LongAdder suppressedDuringWarmup = new LongAdder();
     private final ScheduledExecutorService starter = Executors.newSingleThreadScheduledExecutor(r -> {
         Thread t = new Thread(r, "momentum-starter");
         t.setDaemon(true);
@@ -102,7 +105,9 @@ public class MomentumStreamService {
             logger.info("Momentum scanner disabled (momentum.enabled=false)");
             return;
         }
-        aggregator.setSignalSink(orderExecutor::submit);
+        // Routed rather than wired straight through, so signals can be held back during
+        // the warm-up that follows subscription.
+        aggregator.setSignalSink(this::routeSignal);
         // Every completed window, not only the signalling ones: open positions trail their
         // stop off whatever the latest window did.
         aggregator.setCandleSink(orderExecutor::onWindowClosed);
@@ -110,9 +115,25 @@ public class MomentumStreamService {
         // updates rather than as a return value from placeOrder.
         tickerManager.addListener(orderExecutor);
         poll = starter.scheduleWithFixedDelay(this::tick, POLL_SECONDS, POLL_SECONDS, TimeUnit.SECONDS);
-        logger.info("Momentum scanner armed: will start {}s after application startup, "
-                        + "once the websocket is up and the screen finds a live book",
-                props.getStartDelaySeconds());
+        logger.info("Momentum scanner armed: universe screen at {} (or immediately if the app "
+                        + "starts after that), signals {}s later",
+                props.getUniverseBuildTime(), props.getSignalDelaySeconds());
+    }
+
+    /**
+     * Runs on the aggregator thread, so it stays a volatile read and a comparison.
+     *
+     * Signals are dropped rather than queued during the warm-up: acting on a candle whose
+     * volume baseline was established seconds earlier is exactly what the delay exists to
+     * avoid, so there is nothing worth replaying afterwards.
+     */
+    private void routeSignal(MomentumSignal signal) {
+        long armedAt = signalsArmedAtMs;
+        if (armedAt == 0 || System.currentTimeMillis() < armedAt) {
+            suppressedDuringWarmup.increment();
+            return;
+        }
+        orderExecutor.submit(signal);
     }
 
     @PreDestroy
@@ -137,9 +158,8 @@ public class MomentumStreamService {
             if (!tickerManager.isConnected()) {
                 return;         // no access token yet, or the socket is down
             }
-            long sinceStartup = System.currentTimeMillis() - applicationStartMs;
-            if (sinceStartup < props.getStartDelaySeconds() * 1000L) {
-                return;         // still inside the startup buffer
+            if (beforeUniverseBuildTime()) {
+                return;         // waiting for the configured build time to come round
             }
             if (pastTradingWindow()) {
                 logger.error("Momentum universe was never built and the trading window ({}) "
@@ -195,11 +215,39 @@ public class MomentumStreamService {
             subscribe(universe);
             started.set(true);
             stopPolling();
-            logger.info("Momentum scanner live on {} instruments across {} websocket connection(s)",
-                    universe.size(), tickerManager.getConnectionCount());
+
+            long warmupMs = Math.max(0, props.getSignalDelaySeconds() * 1000L);
+            signalsArmedAtMs = System.currentTimeMillis() + warmupMs;
+            logger.info("Momentum scanner live on {} instruments across {} websocket connection(s). "
+                            + "Building candles now; signals go live at {} ({}s warm-up).",
+                    universe.size(), tickerManager.getConnectionCount(),
+                    MomentumTradeLog.clock(signalsArmedAtMs), props.getSignalDelaySeconds());
+            if (warmupMs > 0) {
+                starter.schedule(() -> logger.info(
+                                "Momentum warm-up over: signals are live ({} suppressed while warming up)",
+                                suppressedDuringWarmup.sum()),
+                        warmupMs, TimeUnit.MILLISECONDS);
+            }
         } catch (Exception | KiteException e) {
             logger.error("Momentum universe screen failed; retrying in {}s",
                     props.getUniverseRetrySeconds(), e);
+        }
+    }
+
+    /**
+     * True while we are still waiting for the configured build time. Once that time has
+     * passed today it stays false, which is what makes a late start build immediately
+     * rather than wait for tomorrow.
+     */
+    private boolean beforeUniverseBuildTime() {
+        String configured = props.getUniverseBuildTime();
+        if (configured == null || configured.isBlank()) return false;
+        try {
+            return LocalTime.now(IST).isBefore(LocalTime.parse(configured.trim()));
+        } catch (Exception e) {
+            logger.error("Bad momentum.universe-build-time '{}', building as soon as possible",
+                    configured, e);
+            return false;
         }
     }
 
@@ -307,5 +355,19 @@ public class MomentumStreamService {
 
     public boolean isStarted() {
         return started.get();
+    }
+
+    /** True once the warm-up after subscription has elapsed and signals are being acted on. */
+    public boolean isArmed() {
+        long armedAt = signalsArmedAtMs;
+        return armedAt > 0 && System.currentTimeMillis() >= armedAt;
+    }
+
+    public long getSignalsArmedAtMs() {
+        return signalsArmedAtMs;
+    }
+
+    public long getSuppressedDuringWarmup() {
+        return suppressedDuringWarmup.sum();
     }
 }

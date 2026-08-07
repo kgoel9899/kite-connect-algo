@@ -403,7 +403,6 @@ public class MomentumAggregator {
     }
 
     private void evaluate(MomentumCandle candle, MomentumCandle previous) {
-        if (candle.getTickCount() < props.getMinTicksPerCandle()) return;
         if (!candle.isVolumeReliable()) return;
         if (previous == null || !previous.isVolumeReliable()) return;
         if (props.isRequireContiguousPreviousCandle()

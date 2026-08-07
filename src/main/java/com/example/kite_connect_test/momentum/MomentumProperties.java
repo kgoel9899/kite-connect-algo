@@ -20,12 +20,23 @@ public class MomentumProperties {
     private boolean enabled = false;
 
     /**
-     * Wait this long after application startup before subscribing and scanning. Gives
-     * the rest of the app time to finish its own startup work and the JVM time to warm
-     * up before 1000 full-mode subscriptions land on the socket. The clock starts at
-     * application startup, but the scanner will not start before the websocket is up.
+     * Clock time (HH:mm, IST) at which the universe is screened and subscribed. Starting
+     * the app later than this builds it immediately instead of waiting for tomorrow.
+     *
+     * A clock time rather than a delay from startup, because the screen reads the live
+     * order book and its quality depends on where the session is, not on when the process
+     * happened to boot. Blank builds as soon as the websocket is up.
      */
-    private long startDelaySeconds = 300;
+    private String universeBuildTime = "09:45";
+
+    /**
+     * How long after the universe is subscribed before signals are acted on. The window
+     * is not idle: candles are being built the whole time, so by the time the first signal
+     * is allowed through every instrument has a real volume baseline and a contiguous
+     * previous window behind it, instead of the first few candles being discarded as
+     * unreliable.
+     */
+    private long signalDelaySeconds = 300;
 
     /** Candle width. */
     private long bucketMillis = 15_000;
@@ -77,9 +88,6 @@ public class MomentumProperties {
      * come back rejected.
      */
     private Direction tradeDirection = Direction.BOTH;
-
-    /** A candle with fewer ticks than this is ignored (illiquid / single print). */
-    private int minTicksPerCandle = 3;
 
     /** Previous candle must have at least this much volume for the ratio to mean anything. */
     private long minPreviousVolume = 1;
@@ -208,7 +216,7 @@ public class MomentumProperties {
     /**
      * Explicit universe, e.g. momentum.symbols=RELIANCE,INFY,TCS. When set, it is used
      * verbatim and the price/spread screen below is skipped. Leave empty to have the
-     * universe screened from the live book during the startup buffer.
+     * universe screened from the live book at universe-build-time.
      */
     private List<String> symbols = new ArrayList<>();
 
@@ -222,7 +230,7 @@ public class MomentumProperties {
 
     /**
      * Maximum bid/ask spread, as a percentage of the mid price, measured once during
-     * the startup buffer. This is the liquidity filter: at 0.2% a round trip pays about
+     * universe-build-time. This is the liquidity filter: at 0.2% a round trip pays about
      * that much in spread alone, so anything wider cannot support a 2% target.
      */
     private double maxSpreadPercent = 0.2;
@@ -234,10 +242,9 @@ public class MomentumProperties {
     private long quoteBatchDelayMillis = 1_100;
 
     /**
-     * The screen reads the live order book, so starting the app before the market opens
-     * yields nothing to screen. Rather than waiting for a fixed clock time, the screen
-     * runs whenever the startup buffer expires and retries on this interval until it
-     * finds a usable universe. Set to 0 to attempt it exactly once.
+     * The screen reads the live order book, so it can come back empty if the market is
+     * not quoting yet -- a stretched pre-open, a late opening, a halt. It retries on this
+     * interval until it finds a usable universe. Set to 0 to attempt it exactly once.
      */
     private long universeRetrySeconds = 300;
 
