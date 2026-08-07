@@ -11,6 +11,10 @@ import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 
 import java.io.IOException;
+import java.time.Duration;
+import java.time.LocalTime;
+import java.time.ZoneId;
+import java.time.ZonedDateTime;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
@@ -36,11 +40,13 @@ import java.util.stream.Collectors;
 public class MomentumStreamService {
 
     private static final Logger logger = LoggerFactory.getLogger(MomentumStreamService.class);
+    private static final ZoneId IST = ZoneId.of("Asia/Kolkata");
 
     private final MomentumProperties props;
     private final TickerManager tickerManager;
     private final MomentumAggregator aggregator;
     private final MomentumOrderExecutor orderExecutor;
+    private final MomentumUniverseBuilder universeBuilder;
     private final KiteConnect kiteConnect;
 
     private final AtomicBoolean started = new AtomicBoolean(false);
@@ -56,11 +62,13 @@ public class MomentumStreamService {
                                  TickerManager tickerManager,
                                  MomentumAggregator aggregator,
                                  MomentumOrderExecutor orderExecutor,
+                                 MomentumUniverseBuilder universeBuilder,
                                  KiteConnect kiteConnect) {
         this.props = props;
         this.tickerManager = tickerManager;
         this.aggregator = aggregator;
         this.orderExecutor = orderExecutor;
+        this.universeBuilder = universeBuilder;
         this.kiteConnect = kiteConnect;
     }
 
@@ -85,15 +93,39 @@ public class MomentumStreamService {
     private void scheduleStart() {
         long elapsed = System.currentTimeMillis() - applicationStartMs;
         long remaining = props.getStartDelaySeconds() * 1000L - elapsed;
+
+        // The screen reads the live order book, so it must not run before the market has
+        // opened and settled, however early the app happened to boot.
+        long untilBuildTime = millisUntilTodayAt(props.getUniverseMinBuildTime());
+        if (untilBuildTime > remaining) {
+            logger.info("Startup buffer expires before {}; holding the universe screen until then "
+                            + "so the spread snapshot is taken on a settled book",
+                    props.getUniverseMinBuildTime());
+            remaining = untilBuildTime;
+        }
+
         if (remaining <= 0) {
             logger.info("Momentum start delay of {}s already elapsed since startup, starting now",
                     props.getStartDelaySeconds());
             start();
             return;
         }
-        logger.info("Momentum scanner will start in {} seconds ({}s after application startup)",
-                remaining / 1000, props.getStartDelaySeconds());
+        logger.info("Momentum scanner will start in {} seconds", remaining / 1000);
         starter.schedule(this::start, remaining, TimeUnit.MILLISECONDS);
+    }
+
+    /** Millis from now until {@code HH:mm} today, or 0 if that time has already passed. */
+    private long millisUntilTodayAt(String hhmm) {
+        if (hhmm == null || hhmm.isBlank()) return 0;
+        try {
+            ZonedDateTime now = ZonedDateTime.now(IST);
+            ZonedDateTime target = now.with(LocalTime.parse(hhmm.trim()));
+            long diff = Duration.between(now, target).toMillis();
+            return Math.max(0, diff);
+        } catch (Exception e) {
+            logger.error("Bad momentum.universe-min-build-time '{}', ignoring it", hhmm, e);
+            return 0;
+        }
     }
 
     /** Idempotent; safe to call from the scheduler and from the REST endpoint. */
@@ -148,21 +180,15 @@ public class MomentumStreamService {
                 .map(s -> s.trim().toUpperCase(Locale.ROOT))
                 .collect(Collectors.toSet());
 
-        List<Instrument> auto = all.stream()
+        List<Instrument> candidates = all.stream()
                 .filter(i -> props.getExchange().equals(i.exchange))
                 .filter(i -> "EQ".equals(i.instrument_type))
                 .filter(i -> i.segment != null && allowedSegments.contains(i.segment.toUpperCase(Locale.ROOT)))
                 .sorted(Comparator.comparing(i -> i.tradingsymbol))
                 .collect(Collectors.toList());
 
-        if (auto.size() > props.getMaxSymbols()) {
-            logger.warn("momentum.symbols is empty, so the universe was truncated alphabetically from {} to {} "
-                            + "{} instruments. That is not a liquidity ranking -- set momentum.symbols explicitly "
-                            + "to the names you actually want to trade.",
-                    auto.size(), props.getMaxSymbols(), props.getExchange());
-            auto = auto.subList(0, props.getMaxSymbols());
-        }
-        return auto;
+        // Screens against the live book: price band plus bid/ask spread.
+        return universeBuilder.build(candidates);
     }
 
     private void subscribe(List<Instrument> universe) {

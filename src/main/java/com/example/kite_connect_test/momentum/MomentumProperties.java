@@ -133,11 +133,39 @@ public class MomentumProperties {
     private List<String> allowedSegments = new ArrayList<>(List.of("NSE"));
 
     /**
-     * Explicit universe, e.g. momentum.symbols=RELIANCE,INFY,TCS. Strongly preferred:
-     * the auto-built fallback can only truncate alphabetically, which is not a liquidity
-     * ranking, and a 2%-in-one-window rule on illiquid names is mostly noise.
+     * Explicit universe, e.g. momentum.symbols=RELIANCE,INFY,TCS. When set, it is used
+     * verbatim and the price/spread screen below is skipped. Leave empty to have the
+     * universe screened from the live book during the startup buffer.
      */
     private List<String> symbols = new ArrayList<>();
+
+    // ---- universe screen (used when momentum.symbols is empty) -------------
+
+    /** Minimum last traded price to be considered. */
+    private double minPrice = 300;
+
+    /** Maximum last traded price to be considered. */
+    private double maxPrice = 10_000;
+
+    /**
+     * Maximum bid/ask spread, as a percentage of the mid price, measured once during
+     * the startup buffer. This is the liquidity filter: at 0.2% a round trip pays about
+     * that much in spread alone, so anything wider cannot support a 2% target.
+     */
+    private double maxSpreadPercent = 0.2;
+
+    /** Instruments per /quote call. Kite's hard limit is 500. */
+    private int quoteBatchSize = 500;
+
+    /** Pause between /quote calls. Kite allows 1 request/second on that endpoint. */
+    private long quoteBatchDelayMillis = 1_100;
+
+    /**
+     * Do not snapshot spreads before this time (HH:mm, IST). Spreads taken pre-open or
+     * in the first minutes of trading are not representative, so if the startup buffer
+     * expires earlier than this the screen waits. Blank disables the wait.
+     */
+    private String universeMinBuildTime = "09:20";
 
     /** Tokens handed to the ticker per subscribe call. Kite rejects oversized frames. */
     private int subscribeBatchSize = 250;

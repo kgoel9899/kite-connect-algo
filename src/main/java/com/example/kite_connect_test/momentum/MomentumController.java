@@ -67,6 +67,20 @@ public class MomentumController {
         }).toList());
     }
 
+    /** The instruments the startup screen selected, so the filter can be sanity-checked. */
+    @GetMapping("/universe")
+    public Map<String, Object> universe() {
+        Map<String, Object> m = new LinkedHashMap<>();
+        Map<Long, String> u = streamService.universe();
+        m.put("count", u.size());
+        m.put("maxSymbols", props.getMaxSymbols());
+        m.put("minPrice", props.getMinPrice());
+        m.put("maxPrice", props.getMaxPrice());
+        m.put("maxSpreadPercent", props.getMaxSpreadPercent());
+        m.put("symbols", u.values().stream().sorted().toList());
+        return m;
+    }
+
     /** Manual start, for when the scanner is enabled after the websocket is already up. */
     @PostMapping("/start")
     public ResponseEntity<String> start() {
