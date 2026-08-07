@@ -346,6 +346,8 @@ public class MomentumStreamService {
         if (!aggregator.isRunning()) return;
         logger.info("Momentum aggregator: {}", aggregator.statsLine());
         logger.info("Momentum executor: {}", orderExecutor.statsLine());
+        // Log first, then clear: the line above describes the interval just ended.
+        aggregator.rollMetricsWindow();
     }
 
     /**

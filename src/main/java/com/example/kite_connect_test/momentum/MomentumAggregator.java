@@ -108,8 +108,34 @@ public class MomentumAggregator {
     private final LongAdder syntheticTimestamps = new LongAdder();
     private final LongAdder volumeResets = new LongAdder();
     private final LongAdder overdueSeals = new LongAdder();
-    private volatile long maxObservedLatencyMs = 0;
     private volatile int maxQueueDepth = 0;
+
+    // ---- latency ------------------------------------------------------------
+    //
+    // Three different things get conflated as "lag", so they are measured separately:
+    //
+    //   feed        exchange timestamp -> tick arrives here.  Kite's latency plus the
+    //               network. Nothing in this application can improve it.
+    //   processing  tick arrives -> aggregator applies it.    Queue wait. This is the
+    //               number that says whether THIS code is keeping up.
+    //   sealDelay   window deadline -> window actually sealed. Says whether the sweeper is
+    //               running on time, which is what makes the strategy fire when it should.
+    //
+    // Each is kept twice: a rolling copy reset by the heartbeat, so you can see how the
+    // system is behaving now, and a session copy that accumulates all day.
+
+    private final LatencyHistogram feedLatencyRolling = new LatencyHistogram("feed");
+    private final LatencyHistogram feedLatencySession = new LatencyHistogram("feed");
+    private final LatencyHistogram processingLagRolling = new LatencyHistogram("processing");
+    private final LatencyHistogram processingLagSession = new LatencyHistogram("processing");
+    private final LatencyHistogram sealDelayRolling = new LatencyHistogram("sealDelay");
+    private final LatencyHistogram sealDelaySession = new LatencyHistogram("sealDelay");
+    private final LatencyHistogram queueDepthRolling = new LatencyHistogram("queueDepth");
+
+    /** Ticks and drops as of the last heartbeat, so rates can be derived. */
+    private volatile long lastRateSampleMs = System.currentTimeMillis();
+    private volatile long lastRateTickCount = 0;
+    private volatile double ticksPerSecond = 0;
 
     public MomentumAggregator(MomentumProperties props) {
         this.props = props;
@@ -203,7 +229,8 @@ public class MomentumAggregator {
             ts = exchangeTimeMs;
             synthetic = false;
             long latency = now - ts;
-            if (latency > maxObservedLatencyMs) maxObservedLatencyMs = latency;
+            feedLatencyRolling.record(latency);
+            feedLatencySession.record(latency);
         }
 
         if (q.offer(new TickEvent(instrumentToken, lastPrice, cumulativeVolume, ts, now, synthetic))) {
@@ -237,13 +264,131 @@ public class MomentumAggregator {
         m.put("syntheticTimestamps", syntheticTimestamps.sum());
         m.put("volumeResets", volumeResets.sum());
         m.put("overdueSeals", overdueSeals.sum());
-        m.put("maxObservedLatencyMs", maxObservedLatencyMs);
+        m.put("ticksPerSecond", Math.round(ticksPerSecond * 10) / 10.0);
         m.put("queueDepth", q == null ? 0 : q.size());
         m.put("maxQueueDepth", maxQueueDepth);
         m.put("queueCapacity", props.getQueueCapacity());
         m.put("trackedTokens", trackedTokens);
         m.put("retiredTokens", retired.size());
         return m;
+    }
+
+    /**
+     * Health report with a verdict per metric, so the numbers do not have to be
+     * interpreted from memory at the moment something is going wrong.
+     *
+     * "rolling" covers the period since the last heartbeat; "session" is the whole day.
+     */
+    public Map<String, Object> health() {
+        Map<String, Object> m = new LinkedHashMap<>();
+        long ingested = ticksIngested.sum();
+        long dropped = ticksDroppedQueueFull.sum();
+        BlockingQueue<TickEvent> q = inbound;
+        int depth = q == null ? 0 : q.size();
+        int capacity = props.getQueueCapacity();
+
+        // ---- the headline question: are we losing ticks ----
+        Map<String, Object> loss = new LinkedHashMap<>();
+        loss.put("ticksIngested", ingested);
+        loss.put("ticksDropped", dropped);
+        loss.put("dropRatePercent", ingested + dropped == 0 ? 0
+                : Math.round((double) dropped / (ingested + dropped) * 1e6) / 1e4);
+        loss.put("verdict", dropped == 0 ? "OK"
+                : "CRITICAL - ticks are being lost, the aggregator cannot keep up");
+        m.put("tickLoss", loss);
+
+        // ---- are we keeping up ----
+        Map<String, Object> processing = new LinkedHashMap<>();
+        processing.put("rolling", processingLagRolling.snapshot());
+        processing.put("session", processingLagSession.snapshot());
+        long p99 = processingLagRolling.percentile(0.99);
+        processing.put("verdict", verdictFor(p99, 50, 250,
+                "queue wait from tick arrival to processing"));
+        m.put("processingLag", processing);
+
+        // ---- is the feed itself healthy (not our doing, but worth separating) ----
+        Map<String, Object> feed = new LinkedHashMap<>();
+        feed.put("rolling", feedLatencyRolling.snapshot());
+        feed.put("session", feedLatencySession.snapshot());
+        feed.put("note", "exchange timestamp to arrival: Kite plus the network, not this application");
+        feed.put("verdict", verdictFor(feedLatencyRolling.percentile(0.99), 1000, 3000,
+                "feed latency"));
+        m.put("feedLatency", feed);
+
+        // ---- are windows closing on time ----
+        Map<String, Object> seal = new LinkedHashMap<>();
+        seal.put("rolling", sealDelayRolling.snapshot());
+        seal.put("session", sealDelaySession.snapshot());
+        seal.put("note", "past the deadline a window actually closed; one sweep interval ("
+                + props.getSweepIntervalMillis() + "ms) is normal");
+        seal.put("verdict", verdictFor(sealDelayRolling.percentile(0.99),
+                props.getSweepIntervalMillis() * 4, 1000, "window seal delay"));
+        m.put("sealDelay", seal);
+
+        // ---- headroom ----
+        Map<String, Object> queue = new LinkedHashMap<>();
+        queue.put("currentDepth", depth);
+        queue.put("maxDepthSession", maxQueueDepth);
+        queue.put("capacity", capacity);
+        queue.put("peakUtilisationPercent", capacity == 0 ? 0
+                : Math.round((double) maxQueueDepth / capacity * 1000) / 10.0);
+        queue.put("rollingDepth", queueDepthRolling.snapshot());
+        queue.put("verdict", maxQueueDepth > capacity * 0.8 ? "CRITICAL - close to dropping ticks"
+                : maxQueueDepth > capacity * 0.4 ? "WARN - less headroom than expected"
+                : "OK");
+        m.put("queue", queue);
+
+        // ---- throughput ----
+        Map<String, Object> throughput = new LinkedHashMap<>();
+        throughput.put("ticksPerSecond", Math.round(ticksPerSecond * 10) / 10.0);
+        throughput.put("trackedInstruments", trackedTokens);
+        throughput.put("expectedPerSecond", trackedTokens);   // Kite throttles to about 1/s each
+        throughput.put("note", "Kite throttles to roughly one tick per instrument per second");
+        m.put("throughput", throughput);
+
+        // ---- data quality ----
+        Map<String, Object> quality = new LinkedHashMap<>();
+        quality.put("lateTicksAccepted", lateTicksAccepted.sum());
+        quality.put("lateTicksDroppedAfterSeal", lateTicksDropped.sum());
+        quality.put("syntheticTimestamps", syntheticTimestamps.sum());
+        quality.put("volumeResets", volumeResets.sum());
+        quality.put("overdueSeals", overdueSeals.sum());
+        quality.put("verdict", overdueSeals.sum() > 0
+                ? "WARN - the aggregator fell behind the feed at least once"
+                : syntheticTimestamps.sum() > ingested * 0.01
+                ? "WARN - many ticks had no usable exchange timestamp; check the local clock"
+                : "OK");
+        m.put("dataQuality", quality);
+
+        return m;
+    }
+
+    private static String verdictFor(long value, long warnAbove, long criticalAbove, String what) {
+        if (value < 0) return "no data yet";
+        if (value >= criticalAbove) return "CRITICAL - " + what + " p99 is " + value + "ms";
+        if (value >= warnAbove) return "WARN - " + what + " p99 is " + value + "ms";
+        return "OK";
+    }
+
+    /**
+     * Closes the rolling window: recomputes the tick rate and clears the rolling
+     * histograms so the next interval reflects the next interval only. Called by the
+     * heartbeat, after it has logged.
+     */
+    public void rollMetricsWindow() {
+        long now = System.currentTimeMillis();
+        long ticks = ticksIngested.sum();
+        long elapsed = now - lastRateSampleMs;
+        if (elapsed > 0) {
+            ticksPerSecond = (ticks - lastRateTickCount) * 1000.0 / elapsed;
+        }
+        lastRateSampleMs = now;
+        lastRateTickCount = ticks;
+
+        feedLatencyRolling.reset();
+        processingLagRolling.reset();
+        sealDelayRolling.reset();
+        queueDepthRolling.reset();
     }
 
     public String statsLine() {
@@ -254,7 +399,10 @@ public class MomentumAggregator {
                 + " candles=" + candlesSealed.sum()
                 + " signals=" + signalsEmitted.sum()
                 + " maxQueueDepth=" + maxQueueDepth
-                + " maxLatencyMs=" + maxObservedLatencyMs;
+                + " " + processingLagRolling.summary()
+                + " " + feedLatencyRolling.summary()
+                + " " + sealDelayRolling.summary()
+                + " rate=" + Math.round(ticksPerSecond) + "/s";
     }
 
     // ------------------------------------------------------------------------
@@ -288,6 +436,7 @@ public class MomentumAggregator {
                 if (e != null) {
                     int depth = inbound.size() + 1;
                     if (depth > maxQueueDepth) maxQueueDepth = depth;
+                    queueDepthRolling.record(depth);
                     apply(e);
                     // Drain what is already waiting, but bound the batch so a burst
                     // cannot starve the window-closing deadline.
@@ -319,6 +468,12 @@ public class MomentumAggregator {
     }
 
     private void apply(TickEvent e) {
+        // How long this tick sat in the queue before we got to it. The single clearest
+        // indicator of whether the aggregator is keeping up with the feed.
+        long lag = System.currentTimeMillis() - e.receivedTimeMs();
+        processingLagRolling.record(lag);
+        processingLagSession.record(lag);
+
         TokenState st = states.get(e.instrumentToken());
         if (st == null) {
             st = new TokenState();
@@ -426,6 +581,12 @@ public class MomentumAggregator {
     }
 
     private void seal(TokenState st, MomentumCandle candle) {
+        // How far past its deadline the window actually closed. Should sit inside one
+        // sweep interval; a growing figure means the strategy is acting late.
+        long overdue = System.currentTimeMillis() - (candle.getEndTimeMs() + props.getGraceMillis());
+        sealDelayRolling.record(overdue);
+        sealDelaySession.record(overdue);
+
         candle.seal();
         if (candle.getBucketIndex() > st.highestSealedBucket) {
             st.highestSealedBucket = candle.getBucketIndex();

@@ -110,6 +110,20 @@ public class MomentumController {
         return m;
     }
 
+    /**
+     * Is the tick pipeline keeping up? Each section carries a verdict so the raw numbers
+     * do not have to be interpreted under pressure.
+     */
+    @GetMapping("/health")
+    public Map<String, Object> health() {
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("started", streamService.isStarted());
+        m.put("armed", streamService.isArmed());
+        m.put("ticker", tickerManager.connectionStats());
+        m.putAll(aggregator.health());
+        return m;
+    }
+
     /** The instruments the startup screen selected, so the filter can be sanity-checked. */
     @GetMapping("/universe")
     public Map<String, Object> universe() {

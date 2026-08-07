@@ -221,6 +221,7 @@ switch directions log at WARN and are written into the trade log itself.
 | `MomentumUniverseBuilder` | 196 | The price + spread screen, with rejections tallied by reason |
 | `MomentumStreamService` | 397 | Wiring and lifecycle: when to screen, when to arm, releasing instruments |
 | `MomentumCharges` | 70 | Zerodha's equity-intraday charges on a round trip |
+| `LatencyHistogram` | 137 | Millisecond latency distribution with percentiles |
 | `MomentumTradeLog` | 221 | The two log streams and the CSV schema |
 | `MomentumController` | 133 | Read-only observability endpoints |
 
@@ -246,6 +247,7 @@ switch directions log at WARN and are written into the trade log itself.
 | `MomentumOrderExecutorTest` | Tick rounding, fill/reject/cancel/partial handling, signed P&L |
 | `MomentumPaperModeTest` | Defaults off, switch behaviour, slippage direction, simulated lifecycle |
 | `MomentumUniverseBuilderTest` | Price band, spread boundary, one-sided depth, crossed book |
+| `LatencyHistogramTest` | Percentiles, overflow, clamping, reset, concurrent writers |
 
 ---
 
@@ -474,6 +476,7 @@ df.groupby("side").agg(n=("netPnl","size"), win_rate=("netPnl", lambda s: (s>0).
 
 | Method | Path | Purpose |
 |---|---|---|
+| `GET` | `/api/momentum/health` | **Is the pipeline keeping up** — latency percentiles with a verdict per metric |
 | `GET` | `/api/momentum/stats` | Ticker, aggregator and executor counters |
 | `GET` | `/api/momentum/universe` | Instruments the screen selected |
 | `GET` | `/api/momentum/trades` | Live trade book: pending, open, closed |
@@ -481,6 +484,50 @@ df.groupby("side").agg(n=("netPnl","size"), win_rate=("netPnl", lambda s: (s>0).
 | `POST` | `/api/momentum/start` | Manual start |
 | `GET` | `/api/strategy/momentum-real-orders` | Current mode |
 | `POST` | `/api/strategy/momentum-real-orders?enabled=true\|false` | **The switch** (also the UI button) |
+
+### Performance metrics
+
+`GET /api/momentum/health`. Three different things get called "lag", so they are measured
+separately — conflating them makes it impossible to tell whose problem it is:
+
+| Metric | Measures | Whose problem |
+|---|---|---|
+| `feedLatency` | exchange timestamp → tick arrives here | Kite + the network. **Nothing here can improve it** |
+| `processingLag` | tick arrives → aggregator applies it | queue wait. **This is whether this code is keeping up** |
+| `sealDelay` | window deadline → window actually sealed | whether the strategy fires on time |
+
+Each reports `count / meanMs / p50Ms / p90Ms / p99Ms / maxMs / overSecond`, in two windows:
+`rolling` (since the last 60s heartbeat — how it is behaving *now*) and `session` (all day).
+
+Percentiles rather than a bare maximum, because one stall at the open otherwise poisons the
+number for the rest of the day: a p50 of 1ms with a p99 of 400ms is a very different system
+from a p50 of 200ms, and both report the same max. 1ms buckets to 1023ms, then an
+`overSecond` overflow — anything past a second is uniformly bad and needs no precision.
+
+Rough thresholds, applied automatically as an `OK` / `WARN` / `CRITICAL` verdict:
+
+| | OK | WARN | CRITICAL |
+|---|---|---|---|
+| `processingLag` p99 | < 50ms | ≥ 50ms | ≥ 250ms |
+| `sealDelay` p99 | < 4× sweep interval | ≥ 200ms | ≥ 1000ms |
+| `feedLatency` p99 | < 1s | ≥ 1s | ≥ 3s |
+| queue peak | < 40% capacity | ≥ 40% | ≥ 80% |
+| `ticksDropped` | 0 | — | anything above 0 |
+
+Also reported: `ticksPerSecond` (expect roughly one per tracked instrument per second, since
+Kite throttles), queue depth distribution and peak utilisation, and a `dataQuality` block
+(`syntheticTimestamps` climbing means the local clock is off or timestamps are missing).
+
+The same figures appear on the 60-second heartbeat:
+
+```
+Momentum aggregator: ticks=412300 droppedQueueFull=0 lateAccepted=118 lateDropped=3
+  candles=27400 signals=9 maxQueueDepth=812 processing[p50=0 p90=1 p99=4 max=61]
+  feed[p50=180 p90=340 p99=690 max=1400] sealDelay[p50=12 p90=28 p99=44 max=90] rate=487/s
+```
+
+The rolling histograms reset **after** each heartbeat logs, so every line describes the
+minute just ended rather than the whole session.
 
 ### Counters worth watching
 
@@ -491,6 +538,8 @@ df.groupby("side").agg(n=("netPnl","size"), win_rate=("netPnl", lambda s: (s>0).
 | `lateTicksDroppedAfterSeal` | low | Raise `grace-millis` |
 | `overdueSeals` | `0` | Aggregator falling behind the feed |
 | `maxQueueDepth` | ≪ capacity | Headroom check |
+| `processingLag` p99 | < 50ms | The aggregator is falling behind the feed |
+| `sealDelay` p99 | < 200ms | Windows closing late ⇒ the strategy acts late |
 | `skippedAlreadyThroughTrigger` | *(expect it)* | Price ran past before the window sealed |
 | `skippedNoMargin` | `0` | Kite gives less than 5× on those stocks — lower `leverage` |
 
