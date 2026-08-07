@@ -6,6 +6,7 @@ import com.example.kite_connect_test.ticker.TickListener;
 import com.example.kite_connect_test.ticker.TickerManager;
 import com.example.kite_connect_test.util.StrategyUtil;
 import com.zerodhatech.kiteconnect.KiteConnect;
+import com.zerodhatech.kiteconnect.kitehttp.exceptions.KiteException;
 import com.zerodhatech.kiteconnect.utils.Constants;
 import com.zerodhatech.models.Order;
 import jakarta.annotation.PreDestroy;
@@ -17,45 +18,54 @@ import java.time.LocalDate;
 import java.time.LocalTime;
 import java.time.ZoneId;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.LongAdder;
 
 /**
- * Turns signals into resting entry orders, on its own thread.
+ * Runs the full trade lifecycle: rest an entry above the signal window, protect the fill
+ * with a stop, trail that stop on every subsequent window, and close the position.
  *
- * <h2>Entry mechanism</h2>
- * A signal does not buy at market. It places a pending stop order just above the high of
- * the window that triggered it, so the position is only taken if the move actually
- * continues through that level. Price that stalls or reverses never fills, which is the
- * whole point of the design: no chasing a print that has already happened.
+ * <h2>Entry</h2>
+ * A signal does not buy at market. It rests a stop order just above the high of the window
+ * that triggered it, so the position is only taken if the move continues through that
+ * level. A move that stalls or reverses never fills.
  *
- * Sizing is capital x leverage. At the defaults that is 20,000 of own capital at 5x for a
- * 1,00,000 position. The 5x is only an assumption for sizing -- the real requirement is
- * checked against Kite's margin API before every order and the trade is skipped if the
- * funds are not there.
+ * <h2>Stop</h2>
+ * On fill, a protective stop is placed at {@code stopLossPercent} below the high of the
+ * signal window. Each subsequent completed window recomputes it from that window's high
+ * and modifies the same order in place, so the position is never briefly unprotected.
+ * The stop only ratchets towards profit -- a window with a lower high leaves it alone.
  *
  * <h2>Threading</h2>
- * Kept strictly off the aggregator thread: an entry costs a margin check plus an order
- * placement, several hundred milliseconds of blocking network I/O, and stalling the
- * aggregator for that long would let the inbound tick queue back up.
- *
- * Fills arrive asynchronously on the ticker's order-update thread via
- * {@link #onOrderUpdate}, which is the only other thread that touches the pending and
- * open maps; both are concurrent.
+ * Three threads touch this class and each has one job:
+ * <ul>
+ *   <li>The <b>aggregator thread</b> only enqueues: signals into {@link #queue}, trail
+ *       candidates into {@link #pendingTrails}. It never makes a network call.</li>
+ *   <li>The <b>ticker order-update thread</b> only records fills and enqueues follow-up
+ *       work. Placing a stop from there would block the order pump that the other
+ *       strategies also depend on.</li>
+ *   <li>The <b>executor thread</b> owns every Kite call: placing, modifying, cancelling.
+ *       All of it is blocking I/O and none of it belongs anywhere else.</li>
+ * </ul>
  */
 @Component
 public class MomentumOrderExecutor implements TickListener {
 
     private static final Logger logger = LoggerFactory.getLogger(MomentumOrderExecutor.class);
     private static final ZoneId IST = ZoneId.of("Asia/Kolkata");
-    private static final String ORDER_TAG = "momentum15s";
+    private static final String ENTRY_TAG = "mom15sEntry";
+    private static final String STOP_TAG = "mom15sStop";
+    private static final String EXIT_TAG = "mom15sExit";
     private static final double DEFAULT_TICK_SIZE = 0.05;
 
     private final MomentumProperties props;
@@ -69,22 +79,34 @@ public class MomentumOrderExecutor implements TickListener {
     /** token -> instrument metadata, populated by the stream service at subscribe time. */
     private final Map<Long, SymbolRef> symbols = new ConcurrentHashMap<>();
 
-    /** Orders sent to Kite that have not filled yet, keyed by Kite order id. */
-    private final Map<String, PendingEntry> pendingOrders = new ConcurrentHashMap<>();
+    /** Every order id we own -> its trade. Entry, stop and exit ids all land here. */
+    private final Map<String, MomentumTrade> tradesByOrderId = new ConcurrentHashMap<>();
+    /** Trades with an entry resting but not filled. */
+    private final Map<Long, MomentumTrade> entryPending = new ConcurrentHashMap<>();
+    /** Trades holding a position. */
+    private final Map<Long, MomentumTrade> openTrades = new ConcurrentHashMap<>();
+    /** Everything finished today, for the summary and the log. */
+    private final List<MomentumTrade> closedTrades = new CopyOnWriteArrayList<>();
 
-    /** Positions actually taken today, keyed by instrument token. */
-    private final Map<Long, OpenPosition> openPositions = new ConcurrentHashMap<>();
+    /** Filled positions waiting for their protective stop to be placed. */
+    private final ConcurrentLinkedQueue<MomentumTrade> stopsToPlace = new ConcurrentLinkedQueue<>();
+    /** token -> latest completed window, coalesced. Only the newest matters for a trail. */
+    private final Map<Long, MomentumCandle> pendingTrails = new ConcurrentHashMap<>();
 
     private final Map<Long, Long> lastOrderAtMs = new ConcurrentHashMap<>();
     private final Map<Long, Integer> ordersToday = new ConcurrentHashMap<>();
     private volatile LocalDate countersDate = LocalDate.now(IST);
     private long lastSweepMs = 0;
+    private boolean squaredOff = false;
 
     private final LongAdder received = new LongAdder();
     private final LongAdder placed = new LongAdder();
     private final LongAdder filled = new LongAdder();
     private final LongAdder rejected = new LongAdder();
     private final LongAdder cancelledStale = new LongAdder();
+    private final LongAdder stopsPlaced = new LongAdder();
+    private final LongAdder stopsTrailed = new LongAdder();
+    private final LongAdder unprotected = new LongAdder();
     private final LongAdder skippedStale = new LongAdder();
     private final LongAdder skippedOutsideHours = new LongAdder();
     private final LongAdder skippedCooldown = new LongAdder();
@@ -99,30 +121,6 @@ public class MomentumOrderExecutor implements TickListener {
     private long lastRefillNs;
 
     public record SymbolRef(String exchange, String tradingSymbol, double tickSize) { }
-
-    /** An order resting at the exchange, waiting for price to reach the trigger. */
-    public record PendingEntry(
-            String orderId,
-            long instrumentToken,
-            String exchange,
-            String tradingSymbol,
-            boolean buy,
-            int quantity,
-            double triggerPrice,
-            double limitPrice,
-            long placedAtMs
-    ) { }
-
-    /** A filled entry. */
-    public record OpenPosition(
-            long instrumentToken,
-            String tradingSymbol,
-            boolean buy,
-            int quantity,
-            double averagePrice,
-            long filledAtMs,
-            String orderId
-    ) { }
 
     public MomentumOrderExecutor(MomentumProperties props, KiteConnect kiteConnect, TickerManager tickerManager) {
         this.props = props;
@@ -139,20 +137,23 @@ public class MomentumOrderExecutor implements TickListener {
         queue = new ArrayBlockingQueue<>(props.getSignalQueueCapacity());
         permits = props.getOrdersPerSecond();
         lastRefillNs = System.nanoTime();
+        MomentumTradeLog.header();
         worker = new Thread(this::loop, "momentum-order-executor");
         worker.setDaemon(true);
         worker.start();
-        logger.info("MomentumOrderExecutor started (dryRun={}, capital={} x{} leverage = {} per position, "
-                        + "{} entries/s, daily cap {})",
+        logger.info("MomentumOrderExecutor started: dryRun={}, {} x{} leverage = {} per position, "
+                        + "stop {}% below the window high{}, square-off {}, {} entries/s, daily cap {}",
                 props.isDryRun(), props.getCapitalPerTrade(), props.getLeverage(),
-                props.getCapitalPerTrade() * props.getLeverage(),
-                props.getOrdersPerSecond(), props.getMaxOrdersPerDay());
+                props.getCapitalPerTrade() * props.getLeverage(), props.getStopLossPercent(),
+                props.isTrailStop() ? " (trailing every window)" : " (fixed)",
+                props.getSquareOffTime(), props.getOrdersPerSecond(), props.getMaxOrdersPerDay());
     }
 
     @PreDestroy
     public synchronized void stop() {
         if (!running.compareAndSet(true, false)) return;
         if (worker != null) worker.interrupt();
+        logSessionSummary();
         logger.info("MomentumOrderExecutor stopped. {}", statsLine());
     }
 
@@ -166,12 +167,28 @@ public class MomentumOrderExecutor implements TickListener {
         }
     }
 
+    /**
+     * Called from the aggregator thread for every completed window. Cheap by contract: a
+     * map lookup that misses for all but the handful of instruments we actually hold.
+     */
+    public void onWindowClosed(MomentumCandle candle) {
+        if (!props.isTrailStop()) return;
+        if (openTrades.containsKey(candle.getInstrumentToken())) {
+            // Coalescing: if several windows close before the executor gets to them, only
+            // the newest is worth acting on.
+            pendingTrails.put(candle.getInstrumentToken(), candle);
+        }
+    }
+
     private void loop() {
         while (running.get() && !Thread.currentThread().isInterrupted()) {
             try {
-                MomentumSignal signal = queue.poll(500, TimeUnit.MILLISECONDS);
-                if (signal != null) handle(signal);
+                MomentumSignal signal = queue.poll(250, TimeUnit.MILLISECONDS);
+                if (signal != null) handleSignal(signal);
+                placeQueuedStops();
+                applyPendingTrails();
                 sweepStalePendingOrders();
+                squareOffIfDue();
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
                 return;
@@ -181,9 +198,9 @@ public class MomentumOrderExecutor implements TickListener {
         }
     }
 
-    // ---- placing ------------------------------------------------------------
+    // ---- entry --------------------------------------------------------------
 
-    private void handle(MomentumSignal signal) {
+    private void handleSignal(MomentumSignal signal) {
         rollCountersIfNewDay();
 
         long token = signal.instrumentToken();
@@ -205,6 +222,11 @@ public class MomentumOrderExecutor implements TickListener {
             logger.error("No instrument metadata for token {}, cannot place order", token);
             return;
         }
+        if (openTrades.containsKey(token) || entryPending.containsKey(token)) {
+            skippedCooldown.increment();
+            logger.info("Skipping {}: a trade is already live on this instrument", label);
+            return;
+        }
 
         Long last = lastOrderAtMs.get(token);
         if (last != null && System.currentTimeMillis() - last < props.getPerTokenCooldownSeconds() * 1000L) {
@@ -222,88 +244,397 @@ public class MomentumOrderExecutor implements TickListener {
         }
 
         boolean buy = signal.isUp();
-        // The entry rests just beyond the extreme of the window that triggered the signal,
-        // so it only fills if the move carries on through that level.
+        MomentumTrade trade = new MomentumTrade(
+                label + "_" + StrategyUtil.generateShortUuid().substring(0, 8),
+                signal, ref.tradingSymbol(), ref.exchange());
+        MomentumTradeLog.signal(trade);
+
         double basis = buy ? signal.candleHigh() : signal.candleLow();
-        double bufferedTrigger = buy
-                ? basis * (1 + props.getTriggerBufferPercent() / 100.0)
-                : basis * (1 - props.getTriggerBufferPercent() / 100.0);
-        double triggerPrice = roundToTick(bufferedTrigger, ref.tickSize(), buy);
+        double triggerPrice = roundToTick(
+                buy ? basis * (1 + props.getTriggerBufferPercent() / 100.0)
+                    : basis * (1 - props.getTriggerBufferPercent() / 100.0),
+                ref.tickSize(), buy);
         double limitPrice = roundToTick(
                 buy ? triggerPrice * (1 + props.getLimitBufferPercent() / 100.0)
                     : triggerPrice * (1 - props.getLimitBufferPercent() / 100.0),
                 ref.tickSize(), buy);
 
-        // Kite rejects a stop order whose trigger is already on the wrong side of the last
-        // price, and taking it as a market order would be exactly the chase this design
-        // avoids. If the move ran away during the 16 seconds it took to seal the window,
-        // let it go.
+        // Kite rejects a stop whose trigger is already on the wrong side of the last price,
+        // and taking it at market would be exactly the chase this design avoids.
         double ltp = tickerManager.getLtpOrElse(token, signal.referencePrice());
         if ((buy && ltp >= triggerPrice) || (!buy && ltp <= triggerPrice)) {
             skippedAlreadyThrough.increment();
-            logger.info("Skipping {}: price {} is already through the {} trigger {}",
-                    label, ltp, buy ? "long" : "short", triggerPrice);
+            trade.onAborted("price " + ltp + " already through trigger " + triggerPrice);
+            MomentumTradeLog.aborted(trade);
             return;
         }
 
         int qty = (int) Math.floor(props.getCapitalPerTrade() * props.getLeverage() / triggerPrice);
         if (qty < 1) {
             skippedCaps.increment();
-            logger.warn("Skipping {}: position value {} is below one share at {}",
-                    label, props.getCapitalPerTrade() * props.getLeverage(), triggerPrice);
+            trade.onAborted("position value below one share at " + triggerPrice);
+            MomentumTradeLog.aborted(trade);
             return;
         }
 
-        logger.info("SIGNAL {} {} move={}% vol={} prevVol={} ratio={}x | trigger {} limit {} qty {} (~{} notional)",
-                buy ? "LONG" : "SHORT", label,
-                String.format("%.2f", signal.movePercent()),
-                signal.candleVolume(), signal.prevCandleVolume(),
-                String.format("%.2f", signal.volumeRatio()),
-                triggerPrice, limitPrice, qty, Math.round(qty * triggerPrice));
-
         if (props.isDryRun()) {
+            trade.onEntryPlaced("DRYRUN", triggerPrice, limitPrice, qty);
+            MomentumTradeLog.entryPlaced(trade);
+            trade.onAborted("dry run, no order sent");
             placed.increment();
             lastOrderAtMs.put(token, System.currentTimeMillis());
             ordersToday.merge(token, 1, Integer::sum);
-            logger.info("DRY RUN: would rest {} SL {} x{} on {} at trigger {} limit {}",
-                    buy ? "BUY" : "SELL", ref.tradingSymbol(), qty, ref.exchange(), triggerPrice, limitPrice);
             return;
         }
 
         acquirePermit();
-
-        // Verified against Kite rather than assumed: the 5x sizing multiplier is not what
-        // every stock actually gets.
         if (!StrategyUtil.isMarginEnough(buildMarginProbe(ref, buy, qty), kiteConnect)) {
             skippedNoMargin.increment();
-            logger.warn("Skipping {}: not enough margin for {} x{} at ~{}",
-                    label, buy ? "BUY" : "SELL", qty, triggerPrice);
+            trade.onAborted("insufficient margin for " + qty + " at ~" + triggerPrice);
+            MomentumTradeLog.aborted(trade);
             return;
         }
 
-        // Reserve the slot before the network call so a slow or failed placement cannot be
-        // retried into a duplicate position by the next window.
+        // Reserve before the network call so a slow or failed placement cannot be retried
+        // into a duplicate position by the next window.
         lastOrderAtMs.put(token, System.currentTimeMillis());
         ordersToday.merge(token, 1, Integer::sum);
 
-        String orderId = StrategyUtil.placeRealEntrySLOrder(ref.exchange(), ref.tradingSymbol(),
-                buy, props.isIntraday(), triggerPrice, limitPrice, qty, kiteConnect);
+        String orderId = StrategyUtil.placeRealStopOrder(ref.exchange(), ref.tradingSymbol(),
+                buy, props.isIntraday(), triggerPrice, limitPrice, qty, ENTRY_TAG, kiteConnect);
         if (orderId == null || orderId.isEmpty()) {
             failed.increment();
-            logger.error("Entry order for {} was not accepted by Kite", label);
+            trade.onAborted("Kite did not accept the entry order");
+            MomentumTradeLog.aborted(trade);
             return;
         }
 
-        pendingOrders.put(orderId, new PendingEntry(orderId, token, ref.exchange(), ref.tradingSymbol(),
-                buy, qty, triggerPrice, limitPrice, System.currentTimeMillis()));
+        trade.onEntryPlaced(orderId, triggerPrice, limitPrice, qty);
+        tradesByOrderId.put(orderId, trade);
+        entryPending.put(token, trade);
         placed.increment();
-        logger.info("Resting entry order {} for {} {} x{} trigger {} limit {}",
-                orderId, buy ? "BUY" : "SELL", ref.tradingSymbol(), qty, triggerPrice, limitPrice);
+        MomentumTradeLog.entryPlaced(trade);
+    }
+
+    // ---- stop placement and trailing ----------------------------------------
+
+    /** Protects positions whose entry has filled. Runs on the executor thread only. */
+    private void placeQueuedStops() {
+        MomentumTrade trade;
+        while ((trade = stopsToPlace.poll()) != null) {
+            if (trade.getState() != MomentumTrade.State.OPEN) continue;
+            SymbolRef ref = symbols.get(trade.getInstrumentToken());
+            if (ref == null) continue;
+
+            double trigger = stopTriggerFor(trade, trade.getSignalCandleHigh(), trade.getSignalCandleLow(), ref);
+            double limit = stopLimitFor(trigger, ref, trade.isBuy());
+
+            if (props.isDryRun()) {
+                trade.onStopPlaced("DRYRUN", trigger);
+                MomentumTradeLog.stopPlaced(trade);
+                continue;
+            }
+
+            acquirePermit();
+            // The stop exits the position, so its side is the opposite of the entry.
+            String stopOrderId = StrategyUtil.placeRealStopOrder(ref.exchange(), ref.tradingSymbol(),
+                    !trade.isBuy(), props.isIntraday(), trigger, limit,
+                    trade.getFilledQuantity(), STOP_TAG, kiteConnect);
+
+            if (stopOrderId == null || stopOrderId.isEmpty()) {
+                int attempt = trade.recordStopAttempt();
+                if (attempt < props.getStopPlacementMaxAttempts()) {
+                    MomentumTradeLog.stopFailed(trade, attempt, "retrying");
+                    stopsToPlace.offer(trade);
+                } else {
+                    unprotected.increment();
+                    MomentumTradeLog.stopFailed(trade, attempt,
+                            "giving up after " + attempt + " attempts; it will be squared off at "
+                                    + props.getSquareOffTime());
+                }
+                continue;
+            }
+
+            trade.onStopPlaced(stopOrderId, trigger);
+            tradesByOrderId.put(stopOrderId, trade);
+            stopsPlaced.increment();
+            MomentumTradeLog.stopPlaced(trade);
+        }
+    }
+
+    /**
+     * Moves the stop up (or down, for a short) as new windows complete. Modifies the
+     * existing order rather than cancelling and re-placing, so the position is never left
+     * unprotected in between.
+     */
+    private void applyPendingTrails() {
+        if (pendingTrails.isEmpty()) return;
+        for (Long token : new ArrayList<>(pendingTrails.keySet())) {
+            MomentumCandle candle = pendingTrails.remove(token);
+            if (candle == null) continue;
+            MomentumTrade trade = openTrades.get(token);
+            if (trade == null || trade.getState() != MomentumTrade.State.OPEN) continue;
+            if (trade.getStopOrderId() == null) continue;   // stop not placed yet
+
+            SymbolRef ref = symbols.get(token);
+            if (ref == null) continue;
+
+            double proposed = stopTriggerFor(trade, candle.getHigh(), candle.getLow(), ref);
+            double current = trade.getStopTrigger();
+            // Ratchet only. A window with a lower high must not widen the stop, or the
+            // trail would give back everything it protected.
+            boolean improves = trade.isBuy() ? proposed > current : proposed < current;
+            if (!improves) continue;
+
+            if (props.isDryRun()) {
+                double from = current;
+                trade.onStopTrailed(proposed);
+                stopsTrailed.increment();
+                MomentumTradeLog.stopTrailed(trade, from, trade.isBuy() ? candle.getHigh() : candle.getLow());
+                continue;
+            }
+
+            double limit = stopLimitFor(proposed, ref, trade.isBuy());
+            acquirePermit();
+            boolean ok = StrategyUtil.modifyStopOrder(trade.getStopOrderId(), proposed, limit,
+                    trade.getFilledQuantity(), kiteConnect);
+            if (ok) {
+                double from = current;
+                trade.onStopTrailed(proposed);
+                stopsTrailed.increment();
+                MomentumTradeLog.stopTrailed(trade, from, trade.isBuy() ? candle.getHigh() : candle.getLow());
+            } else {
+                // Most often the stop has already triggered; the order update will settle it.
+                MomentumTradeLog.note(trade.getTradeId(),
+                        "TRAIL    could not move stop {} to {}; leaving it where it is",
+                        trade.getStopOrderId(), proposed);
+            }
+        }
+    }
+
+    /** Stop trigger derived from a window's extreme, rounded so it sits outside the level. */
+    private double stopTriggerFor(MomentumTrade trade, double windowHigh, double windowLow, SymbolRef ref) {
+        double basis = trade.isBuy() ? windowHigh : windowLow;
+        double raw = trade.isBuy()
+                ? basis * (1 - props.getStopLossPercent() / 100.0)
+                : basis * (1 + props.getStopLossPercent() / 100.0);
+        // Round a long's stop down and a short's up, so rounding never tightens the stop
+        // into the current price.
+        return roundToTick(raw, ref.tickSize(), !trade.isBuy());
+    }
+
+    private double stopLimitFor(double trigger, SymbolRef ref, boolean wasBuy) {
+        // Exiting a long sells, so the limit sits below the trigger and vice versa.
+        double raw = wasBuy
+                ? trigger * (1 - props.getStopLimitBufferPercent() / 100.0)
+                : trigger * (1 + props.getStopLimitBufferPercent() / 100.0);
+        return roundToTick(raw, ref.tickSize(), !wasBuy);
+    }
+
+    // ---- exits --------------------------------------------------------------
+
+    /**
+     * Closes anything still open at the configured time, at market, ahead of Zerodha's own
+     * MIS square-off. Doing it ourselves means the exit price is recorded against the trade
+     * instead of the position simply going flat with no explanation in the log.
+     */
+    private void squareOffIfDue() {
+        if (squaredOff || props.getSquareOffTime() == null || props.getSquareOffTime().isBlank()) return;
+        LocalTime cutoff;
+        try {
+            cutoff = LocalTime.parse(props.getSquareOffTime().trim());
+        } catch (Exception e) {
+            logger.error("Bad momentum.square-off-time '{}', skipping square-off", props.getSquareOffTime());
+            squaredOff = true;
+            return;
+        }
+        if (LocalTime.now(IST).isBefore(cutoff)) return;
+        squaredOff = true;
+
+        logger.info("Square-off at {}: {} open position(s), {} resting entry order(s)",
+                props.getSquareOffTime(), openTrades.size(), entryPending.size());
+
+        for (MomentumTrade trade : new ArrayList<>(entryPending.values())) {
+            cancelOrder(trade.getEntryOrderId(), trade, "square-off, entry never triggered");
+        }
+        for (MomentumTrade trade : new ArrayList<>(openTrades.values())) {
+            squareOff(trade);
+        }
+        logSessionSummary();
+    }
+
+    private void squareOff(MomentumTrade trade) {
+        SymbolRef ref = symbols.get(trade.getInstrumentToken());
+        if (ref == null) return;
+        if (props.isDryRun()) {
+            double ltp = tickerManager.getLtpOrElse(trade.getInstrumentToken(), trade.getEntryPrice());
+            closeTrade(trade, "DRYRUN", ltp, trade.getFilledQuantity(), "SQUARE_OFF");
+            return;
+        }
+        // Cancel the resting stop first, or the square-off would leave a live sell order
+        // against a position that no longer exists.
+        if (trade.getStopOrderId() != null) {
+            acquirePermit();
+            try {
+                kiteConnect.cancelOrder(trade.getStopOrderId(), Constants.VARIETY_REGULAR);
+            } catch (Exception | KiteException e) {
+                MomentumTradeLog.note(trade.getTradeId(),
+                        "EXIT     could not cancel stop {} before square-off: {}",
+                        trade.getStopOrderId(), e.getMessage());
+            }
+        }
+        acquirePermit();
+        String exitOrderId = StrategyUtil.placeRealMarketExitOrder(ref.exchange(), ref.tradingSymbol(),
+                trade.isBuy(), props.isIntraday(), trade.getFilledQuantity(), EXIT_TAG, kiteConnect);
+        if (exitOrderId == null || exitOrderId.isEmpty()) {
+            MomentumTradeLog.note(trade.getTradeId(),
+                    "EXIT     SQUARE-OFF FAILED for {} x{}; Zerodha's own square-off will close it",
+                    trade.getTradingSymbol(), trade.getFilledQuantity());
+            return;
+        }
+        tradesByOrderId.put(exitOrderId, trade);
+        MomentumTradeLog.note(trade.getTradeId(), "EXIT     square-off order {} placed for {} x{}",
+                exitOrderId, trade.getTradingSymbol(), trade.getFilledQuantity());
+    }
+
+    private void closeTrade(MomentumTrade trade, String orderId, double price, int qty, String reason) {
+        trade.onExitFilled(orderId, price, qty, reason, System.currentTimeMillis());
+        openTrades.remove(trade.getInstrumentToken());
+        pendingTrails.remove(trade.getInstrumentToken());
+        closedTrades.add(trade);
+        MomentumTradeLog.exit(trade);
+    }
+
+    // ---- order updates ------------------------------------------------------
+
+    /**
+     * Order updates arrive for every order on the account, including those placed by the
+     * other strategies, so anything not in {@link #tradesByOrderId} is ignored.
+     *
+     * Runs on the ticker's order-update thread. It records state and enqueues follow-up
+     * work; it must not make a Kite call itself.
+     */
+    @Override
+    public void onOrderUpdate(Order order) {
+        if (order == null || order.orderId == null) return;
+        MomentumTrade trade = tradesByOrderId.get(order.orderId);
+        if (trade == null) return;
+
+        String status = order.status == null ? "" : order.status.toUpperCase();
+        boolean isEntry = order.orderId.equals(trade.getEntryOrderId());
+
+        switch (status) {
+            case "COMPLETE" -> {
+                if (isEntry) {
+                    int qty = parseInt(order.filledQuantity, trade.getRequestedQuantity());
+                    double avg = parseDouble(order.averagePrice, trade.getEntryTrigger());
+                    trade.onEntryFilled(avg, qty, System.currentTimeMillis());
+                    entryPending.remove(trade.getInstrumentToken());
+                    openTrades.put(trade.getInstrumentToken(), trade);
+                    filled.increment();
+                    MomentumTradeLog.entryFilled(trade);
+                    // The stop needs a network call, which does not belong on this thread.
+                    stopsToPlace.offer(trade);
+                } else {
+                    int qty = parseInt(order.filledQuantity, trade.getFilledQuantity());
+                    double avg = parseDouble(order.averagePrice, trade.getStopTrigger());
+                    String reason = order.orderId.equals(trade.getStopOrderId()) ? "STOP_LOSS" : "SQUARE_OFF";
+                    closeTrade(trade, order.orderId, avg, qty, reason);
+                }
+            }
+            case "REJECTED" -> {
+                rejected.increment();
+                if (isEntry) {
+                    entryPending.remove(trade.getInstrumentToken());
+                    trade.onAborted("entry rejected: " + order.statusMessage);
+                    MomentumTradeLog.aborted(trade);
+                } else {
+                    unprotected.increment();
+                    MomentumTradeLog.stopFailed(trade, trade.recordStopAttempt(),
+                            "exchange rejected the stop: " + order.statusMessage);
+                }
+            }
+            case "CANCELLED" -> {
+                int qty = parseInt(order.filledQuantity, 0);
+                if (isEntry) {
+                    entryPending.remove(trade.getInstrumentToken());
+                    if (qty > 0) {
+                        // Cancelled after a partial fill: we hold the part that filled and
+                        // it still needs a stop.
+                        double avg = parseDouble(order.averagePrice, trade.getEntryTrigger());
+                        trade.onEntryFilled(avg, qty, System.currentTimeMillis());
+                        openTrades.put(trade.getInstrumentToken(), trade);
+                        filled.increment();
+                        MomentumTradeLog.entryFilled(trade);
+                        stopsToPlace.offer(trade);
+                    } else {
+                        trade.onAborted("entry cancelled without filling");
+                        MomentumTradeLog.aborted(trade);
+                    }
+                } else if (qty > 0) {
+                    double avg = parseDouble(order.averagePrice, trade.getStopTrigger());
+                    closeTrade(trade, order.orderId, avg, qty, "STOP_PARTIAL");
+                }
+            }
+            default -> logger.debug("Order {} for {} is {}", order.orderId, trade.getTradingSymbol(), status);
+        }
+    }
+
+    // ---- housekeeping -------------------------------------------------------
+
+    /**
+     * Cancels entries that never triggered. The signal described a 15-second burst; an
+     * order still resting a minute later is no longer that trade, and left alone it can
+     * fire hours afterwards on something unrelated.
+     */
+    private void sweepStalePendingOrders() {
+        long ttl = props.getPendingOrderTtlSeconds();
+        if (ttl <= 0 || entryPending.isEmpty()) return;
+        long now = System.currentTimeMillis();
+        if (now - lastSweepMs < props.getPendingSweepIntervalSeconds() * 1000L) return;
+        lastSweepMs = now;
+
+        for (MomentumTrade trade : new ArrayList<>(entryPending.values())) {
+            if (now - trade.getEntryPlacedAtMs() < ttl * 1000L) continue;
+            cancelledStale.increment();
+            cancelOrder(trade.getEntryOrderId(), trade, "untriggered after " + ttl + "s");
+        }
+    }
+
+    private void cancelOrder(String orderId, MomentumTrade trade, String reason) {
+        entryPending.remove(trade.getInstrumentToken());
+        if (props.isDryRun() || orderId == null || orderId.isEmpty() || "DRYRUN".equals(orderId)) {
+            trade.onAborted(reason);
+            MomentumTradeLog.aborted(trade);
+            return;
+        }
+        try {
+            acquirePermit();
+            kiteConnect.cancelOrder(orderId, Constants.VARIETY_REGULAR);
+            trade.onAborted(reason);
+            MomentumTradeLog.aborted(trade);
+        } catch (Exception | KiteException e) {
+            // Most likely it filled between the check and the cancel; the order update
+            // will settle it either way.
+            MomentumTradeLog.note(trade.getTradeId(), "ABORT    could not cancel {}: {}",
+                    orderId, e.getMessage());
+        }
+    }
+
+    /**
+     * Round to the instrument's tick size, in the direction that keeps the level intact:
+     * up for a buy trigger so it clears the high, down for a sell stop so it stays below.
+     */
+    static double roundToTick(double price, double tickSize, boolean roundUp) {
+        double tick = tickSize > 0 ? tickSize : DEFAULT_TICK_SIZE;
+        double ticks = price / tick;
+        double rounded = roundUp ? Math.ceil(ticks - 1e-9) : Math.floor(ticks + 1e-9);
+        return Math.round(rounded * tick * 100.0) / 100.0;
     }
 
     /**
      * A single-leg TradeItem purely so {@link StrategyUtil#isMarginEnough} can price the
-     * requirement through Kite's margin API. It is never persisted or traded from.
+     * requirement through Kite's margin API. Never persisted or traded from.
      */
     private TradeItem buildMarginProbe(SymbolRef ref, boolean buy, int qty) {
         LegItem leg = new LegItem();
@@ -320,114 +651,50 @@ public class MomentumOrderExecutor implements TickListener {
         return probe;
     }
 
-    /**
-     * Round to the instrument's tick size, away from the market on the entry side, so the
-     * trigger never lands inside the level we are trying to break.
-     */
-    static double roundToTick(double price, double tickSize, boolean roundUp) {
-        double tick = tickSize > 0 ? tickSize : DEFAULT_TICK_SIZE;
-        double ticks = price / tick;
-        double rounded = roundUp ? Math.ceil(ticks - 1e-9) : Math.floor(ticks + 1e-9);
-        return Math.round(rounded * tick * 100.0) / 100.0;
+    public void logSessionSummary() {
+        int winners = 0, losers = 0;
+        double gross = 0, charges = 0, biggestWin = 0, biggestLoss = 0;
+        for (MomentumTrade t : closedTrades) {
+            double p = t.grossPnl();
+            double c = MomentumTradeLog.chargesFor(t).total();
+            gross += p;
+            charges += c;
+            double net = p - c;
+            if (net > 0) winners++; else losers++;
+            if (net > biggestWin) biggestWin = net;
+            if (net < biggestLoss) biggestLoss = net;
+        }
+        int aborted = 0;
+        for (MomentumTrade t : closedTrades) {
+            if (t.getState() == MomentumTrade.State.ABORTED) aborted++;
+        }
+        MomentumTradeLog.sessionSummary(closedTrades.size(), openTrades.size(), entryPending.size(),
+                aborted, gross, charges, gross - charges, winners, losers, biggestWin, biggestLoss);
     }
 
-    // ---- fills --------------------------------------------------------------
+    // ---- accessors ----------------------------------------------------------
 
     /**
-     * Order updates arrive for every order on the account, including those placed by the
-     * other strategies, so anything not in {@link #pendingOrders} is ignored.
+     * Registers an order id against a trade. Production does this as a side effect of
+     * placing; exposed so the order-update handling can be tested without a Kite session.
      */
-    @Override
-    public void onOrderUpdate(Order order) {
-        if (order == null || order.orderId == null) return;
-        PendingEntry entry = pendingOrders.get(order.orderId);
-        if (entry == null) return;
-
-        String status = order.status == null ? "" : order.status.toUpperCase();
-        switch (status) {
-            case "COMPLETE" -> {
-                pendingOrders.remove(order.orderId);
-                int qty = parseInt(order.filledQuantity, entry.quantity());
-                double avg = parseDouble(order.averagePrice, entry.triggerPrice());
-                openPositions.put(entry.instrumentToken(), new OpenPosition(
-                        entry.instrumentToken(), entry.tradingSymbol(), entry.buy(),
-                        qty, avg, System.currentTimeMillis(), order.orderId));
-                filled.increment();
-                double slippage = entry.buy() ? avg - entry.triggerPrice() : entry.triggerPrice() - avg;
-                logger.info("FILLED {} {} x{} at {} (trigger was {}, slippage {} = {}%) order {}",
-                        entry.buy() ? "BUY" : "SELL", entry.tradingSymbol(), qty, avg,
-                        entry.triggerPrice(), String.format("%.2f", slippage),
-                        String.format("%.3f", slippage / entry.triggerPrice() * 100), order.orderId);
-            }
-            case "REJECTED" -> {
-                pendingOrders.remove(order.orderId);
-                rejected.increment();
-                logger.error("Entry order {} for {} REJECTED: {}",
-                        order.orderId, entry.tradingSymbol(), order.statusMessage);
-            }
-            case "CANCELLED" -> {
-                pendingOrders.remove(order.orderId);
-                int qty = parseInt(order.filledQuantity, 0);
-                if (qty > 0) {
-                    // Cancelled after a partial fill: we still hold the part that filled.
-                    double avg = parseDouble(order.averagePrice, entry.triggerPrice());
-                    openPositions.put(entry.instrumentToken(), new OpenPosition(
-                            entry.instrumentToken(), entry.tradingSymbol(), entry.buy(),
-                            qty, avg, System.currentTimeMillis(), order.orderId));
-                    filled.increment();
-                    logger.warn("Entry order {} for {} cancelled after a partial fill of {}/{} at {}",
-                            order.orderId, entry.tradingSymbol(), qty, entry.quantity(), avg);
-                } else {
-                    logger.info("Entry order {} for {} cancelled without filling",
-                            order.orderId, entry.tradingSymbol());
-                }
-            }
-            default -> logger.debug("Entry order {} for {} is {}",
-                    order.orderId, entry.tradingSymbol(), status);
+    void registerTradeForTest(String orderId, MomentumTrade trade) {
+        tradesByOrderId.put(orderId, trade);
+        if (orderId.equals(trade.getEntryOrderId())) {
+            entryPending.put(trade.getInstrumentToken(), trade);
         }
     }
 
-    /**
-     * Cancel entries that never triggered. The signal they came from described a 15-second
-     * burst; an order still resting a minute later is no longer that trade, and leaving it
-     * there means it can fire hours afterwards on something unrelated.
-     */
-    private void sweepStalePendingOrders() {
-        long ttl = props.getPendingOrderTtlSeconds();
-        if (ttl <= 0 || pendingOrders.isEmpty()) return;
-        long now = System.currentTimeMillis();
-        if (now - lastSweepMs < props.getPendingSweepIntervalSeconds() * 1000L) return;
-        lastSweepMs = now;
-
-        for (PendingEntry entry : pendingOrders.values()) {
-            if (now - entry.placedAtMs() < ttl * 1000L) continue;
-            try {
-                acquirePermit();
-                kiteConnect.cancelOrder(entry.orderId(), Constants.VARIETY_REGULAR);
-                cancelledStale.increment();
-                logger.info("Cancelled untriggered entry {} for {} after {}s",
-                        entry.orderId(), entry.tradingSymbol(), ttl);
-                // The CANCELLED order update removes it from the map; drop it here too in
-                // case the update never arrives, so the sweep does not retry forever.
-                pendingOrders.remove(entry.orderId());
-            } catch (Exception | com.zerodhatech.kiteconnect.kitehttp.exceptions.KiteException e) {
-                // Most likely it filled between the check and the cancel; the order update
-                // will settle it.
-                logger.warn("Could not cancel entry {} for {}: {}",
-                        entry.orderId(), entry.tradingSymbol(), e.getMessage());
-                pendingOrders.remove(entry.orderId());
-            }
-        }
+    public Collection<MomentumTrade> getOpenTrades() {
+        return openTrades.values();
     }
 
-    // ---- accessors and plumbing ---------------------------------------------
-
-    public Map<String, PendingEntry> getPendingOrders() {
-        return pendingOrders;
+    public Collection<MomentumTrade> getPendingEntries() {
+        return entryPending.values();
     }
 
-    public Map<Long, OpenPosition> getOpenPositions() {
-        return openPositions;
+    public List<MomentumTrade> getClosedTrades() {
+        return closedTrades;
     }
 
     private static int parseInt(String s, int fallback) {
@@ -483,11 +750,17 @@ public class MomentumOrderExecutor implements TickListener {
         LocalDate today = LocalDate.now(IST);
         if (!today.equals(countersDate)) {
             countersDate = today;
+            logSessionSummary();
             ordersToday.clear();
             lastOrderAtMs.clear();
-            pendingOrders.clear();
-            openPositions.clear();
-            logger.info("Momentum daily counters reset for {}", today);
+            tradesByOrderId.clear();
+            entryPending.clear();
+            openTrades.clear();
+            closedTrades.clear();
+            pendingTrails.clear();
+            squaredOff = false;
+            MomentumTradeLog.header();
+            logger.info("Momentum daily state reset for {}", today);
         }
     }
 
@@ -499,14 +772,24 @@ public class MomentumOrderExecutor implements TickListener {
 
     public Map<String, Object> stats() {
         Map<String, Object> m = new LinkedHashMap<>();
+        double gross = 0, charges = 0;
+        for (MomentumTrade t : closedTrades) {
+            gross += t.grossPnl();
+            charges += MomentumTradeLog.chargesFor(t).total();
+        }
         m.put("running", running.get());
         m.put("dryRun", props.isDryRun());
         m.put("capitalPerTrade", props.getCapitalPerTrade());
         m.put("leverage", props.getLeverage());
         m.put("positionValue", props.getCapitalPerTrade() * props.getLeverage());
+        m.put("stopLossPercent", props.getStopLossPercent());
+        m.put("trailStop", props.isTrailStop());
         m.put("signalsReceived", received.sum());
-        m.put("ordersPlaced", placed.sum());
-        m.put("ordersFilled", filled.sum());
+        m.put("entriesPlaced", placed.sum());
+        m.put("entriesFilled", filled.sum());
+        m.put("stopsPlaced", stopsPlaced.sum());
+        m.put("stopsTrailed", stopsTrailed.sum());
+        m.put("unprotectedPositions", unprotected.sum());
         m.put("ordersRejected", rejected.sum());
         m.put("cancelledUntriggered", cancelledStale.sum());
         m.put("skippedStale", skippedStale.sum());
@@ -517,17 +800,26 @@ public class MomentumOrderExecutor implements TickListener {
         m.put("skippedNoMargin", skippedNoMargin.sum());
         m.put("skippedQueueFull", skippedQueueFull.sum());
         m.put("failed", failed.sum());
-        m.put("ordersToday", totalOrdersToday());
-        m.put("pendingOrders", pendingOrders.size());
-        m.put("openPositions", openPositions.size());
-        m.put("queued", queue == null ? 0 : queue.size());
+        m.put("pendingEntries", entryPending.size());
+        m.put("openPositions", openTrades.size());
+        m.put("closedTrades", closedTrades.size());
+        m.put("grossPnl", Math.round(gross * 100) / 100.0);
+        m.put("estimatedCharges", Math.round(charges * 100) / 100.0);
+        m.put("netPnl", Math.round((gross - charges) * 100) / 100.0);
         return m;
     }
 
     public String statsLine() {
+        double gross = 0, charges = 0;
+        for (MomentumTrade t : closedTrades) {
+            gross += t.grossPnl();
+            charges += MomentumTradeLog.chargesFor(t).total();
+        }
         return "signals=" + received.sum() + " placed=" + placed.sum() + " filled=" + filled.sum()
-                + " rejected=" + rejected.sum() + " cancelledUntriggered=" + cancelledStale.sum()
-                + " pending=" + pendingOrders.size() + " open=" + openPositions.size()
-                + " noMargin=" + skippedNoMargin.sum() + " alreadyThrough=" + skippedAlreadyThrough.sum();
+                + " stops=" + stopsPlaced.sum() + " trails=" + stopsTrailed.sum()
+                + " closed=" + closedTrades.size() + " open=" + openTrades.size()
+                + " pending=" + entryPending.size()
+                + " netPnl=" + Math.round(gross - charges)
+                + " unprotected=" + unprotected.sum();
     }
 }

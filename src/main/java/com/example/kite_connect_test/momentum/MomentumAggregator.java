@@ -80,6 +80,13 @@ public class MomentumAggregator {
     private final Map<Long, MomentumCandle> lastSealed = new ConcurrentHashMap<>();
 
     private volatile Consumer<MomentumSignal> signalSink = s -> { };
+
+    /**
+     * Called for every completed window, not only the ones that signal. This is what
+     * drives stop trailing on positions already open. It runs on the aggregator thread,
+     * so implementations must return immediately and do their work elsewhere.
+     */
+    private volatile Consumer<MomentumCandle> candleSink = c -> { };
     private volatile int trackedTokens = 0;
 
     // ---- metrics -----------------------------------------------------------
@@ -101,6 +108,10 @@ public class MomentumAggregator {
 
     public void setSignalSink(Consumer<MomentumSignal> sink) {
         this.signalSink = sink;
+    }
+
+    public void setCandleSink(Consumer<MomentumCandle> sink) {
+        this.candleSink = sink;
     }
 
     public synchronized void start() {
@@ -379,6 +390,14 @@ public class MomentumAggregator {
         }
         lastSealed.put(candle.getInstrumentToken(), candle);
         history.put(candle.getInstrumentToken(), List.copyOf(st.recent));
+
+        try {
+            // Every window, so open positions can trail their stop even when the window
+            // itself is unremarkable.
+            candleSink.accept(candle);
+        } catch (Exception ex) {
+            logger.error("candle sink failed for token {}", candle.getInstrumentToken(), ex);
+        }
 
         evaluate(candle, previous);
     }

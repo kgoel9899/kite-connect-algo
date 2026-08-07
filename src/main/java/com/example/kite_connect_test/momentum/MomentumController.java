@@ -67,12 +67,43 @@ public class MomentumController {
         }).toList());
     }
 
-    /** Entry orders resting at the exchange, and the positions that have actually filled. */
-    @GetMapping("/orders")
-    public Map<String, Object> orders() {
+    /** Live view of the trade book: entries resting, positions held, and today's results. */
+    @GetMapping("/trades")
+    public Map<String, Object> trades() {
         Map<String, Object> m = new LinkedHashMap<>();
-        m.put("pending", orderExecutor.getPendingOrders().values());
-        m.put("open", orderExecutor.getOpenPositions().values());
+        m.put("pendingEntries", orderExecutor.getPendingEntries().stream().map(this::describe).toList());
+        m.put("open", orderExecutor.getOpenTrades().stream().map(this::describe).toList());
+        m.put("closed", orderExecutor.getClosedTrades().stream().map(this::describe).toList());
+        return m;
+    }
+
+    private Map<String, Object> describe(MomentumTrade t) {
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("tradeId", t.getTradeId());
+        m.put("symbol", t.getTradingSymbol());
+        m.put("side", t.isBuy() ? "LONG" : "SHORT");
+        m.put("state", t.getState().name());
+        m.put("signalMovePercent", t.getSignalMovePercent());
+        m.put("entryTrigger", t.getEntryTrigger());
+        m.put("entryTime", MomentumTradeLog.time(t.getEntryFilledAtMs()));
+        m.put("entryPrice", t.getEntryPrice());
+        m.put("qty", t.getFilledQuantity());
+        m.put("initialStop", t.getInitialStopTrigger());
+        m.put("stop", t.getStopTrigger());
+        m.put("trailCount", t.getTrailCount());
+        if (t.getState() == MomentumTrade.State.CLOSED) {
+            double gross = t.grossPnl();
+            double charges = MomentumTradeLog.chargesFor(t).total();
+            m.put("exitTime", MomentumTradeLog.time(t.getExitAtMs()));
+            m.put("exitPrice", t.getExitPrice());
+            m.put("exitReason", t.getExitReason());
+            m.put("holdingSeconds", t.holdingSeconds());
+            m.put("grossPnl", gross);
+            m.put("charges", charges);
+            m.put("netPnl", Math.round((gross - charges) * 100) / 100.0);
+        } else if (t.getState() == MomentumTrade.State.ABORTED) {
+            m.put("abortReason", t.getAbortReason());
+        }
         return m;
     }
 

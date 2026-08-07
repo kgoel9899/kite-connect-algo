@@ -117,6 +117,34 @@ public class MomentumProperties {
     private double limitBufferPercent = 0.30;
 
     /**
+     * Protective stop, as a percentage below the high of the window used to set it. The
+     * initial stop uses the signal window's high; each trail uses the latest window's.
+     */
+    private double stopLossPercent = 2.0;
+
+    /**
+     * How far beyond the stop trigger its limit price sits, in percent. A stop whose limit
+     * equals its trigger will not fill in a fast move, which means no stop at all.
+     */
+    private double stopLimitBufferPercent = 0.50;
+
+    /**
+     * Trail the stop on every completed window. The stop only ever ratchets towards
+     * profit; a window with a lower high does not widen it.
+     */
+    private boolean trailStop = true;
+
+    /** Give up protecting a filled position after this many failed stop placements. */
+    private int stopPlacementMaxAttempts = 3;
+
+    /**
+     * Exit anything still open at this time (HH:mm, IST) at market. Ahead of Zerodha's own
+     * MIS square-off so the exit price is ours and lands in the trade log rather than
+     * appearing as an unexplained flat position. Blank disables it.
+     */
+    private String squareOffTime = "15:12";
+
+    /**
      * Cancel a pending entry that has not triggered within this many seconds. A 15-second
      * momentum burst is stale almost immediately, and a stop order left resting can fire
      * hours later on a completely unrelated move. 0 leaves orders resting until square-off.

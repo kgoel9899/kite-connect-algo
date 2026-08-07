@@ -103,6 +103,9 @@ public class MomentumStreamService {
             return;
         }
         aggregator.setSignalSink(orderExecutor::submit);
+        // Every completed window, not only the signalling ones: open positions trail their
+        // stop off whatever the latest window did.
+        aggregator.setCandleSink(orderExecutor::onWindowClosed);
         // Entry orders rest at the exchange, so fills come back asynchronously as order
         // updates rather than as a return value from placeOrder.
         tickerManager.addListener(orderExecutor);

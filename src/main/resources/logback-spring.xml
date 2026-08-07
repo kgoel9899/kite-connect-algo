@@ -1,12 +1,57 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!--to print IST on aws-->
 <configuration>
+    <property name="LOG_DIR" value="${LOG_DIR:-logs}"/>
+
     <appender name="STDOUT" class="ch.qos.logback.core.ConsoleAppender">
         <encoder>
             <!-- Force IST formatting -->
             <pattern>%d{yyyy-MM-dd HH:mm:ss.SSS, Asia/Kolkata} [%thread] %-5level %logger{36} - %msg%n</pattern>
         </encoder>
     </appender>
+
+    <!--
+      The strategy's analysis dataset: one CSV row per closed trade, no framing at all so
+      the file loads straight into pandas or a spreadsheet. Kept separate from the
+      application log precisely so it stays clean enough to do that.
+    -->
+    <appender name="TRADES_FILE" class="ch.qos.logback.core.rolling.RollingFileAppender">
+        <file>${LOG_DIR}/momentum-trades.csv</file>
+        <rollingPolicy class="ch.qos.logback.core.rolling.TimeBasedRollingPolicy">
+            <fileNamePattern>${LOG_DIR}/momentum-trades.%d{yyyy-MM-dd}.csv</fileNamePattern>
+            <maxHistory>90</maxHistory>
+        </rollingPolicy>
+        <encoder>
+            <pattern>%msg%n</pattern>
+        </encoder>
+    </appender>
+
+    <!-- Readable lifecycle of every trade, for working out why one did what it did. -->
+    <appender name="EVENTS_FILE" class="ch.qos.logback.core.rolling.RollingFileAppender">
+        <file>${LOG_DIR}/momentum-events.log</file>
+        <rollingPolicy class="ch.qos.logback.core.rolling.TimeBasedRollingPolicy">
+            <fileNamePattern>${LOG_DIR}/momentum-events.%d{yyyy-MM-dd}.log</fileNamePattern>
+            <maxHistory>90</maxHistory>
+        </rollingPolicy>
+        <encoder>
+            <pattern>%d{yyyy-MM-dd HH:mm:ss.SSS, Asia/Kolkata} %msg%n</pattern>
+        </encoder>
+    </appender>
+
+    <!--
+      additivity=false keeps these out of the root appender, so the CSV is not duplicated
+      into stdout where it would be interleaved with everything else.
+    -->
+    <logger name="MOMENTUM_TRADES" level="INFO" additivity="false">
+        <appender-ref ref="TRADES_FILE"/>
+    </logger>
+
+    <!-- Events go to both: the file for analysis, stdout so they show up in the console. -->
+    <logger name="MOMENTUM_EVENTS" level="INFO" additivity="false">
+        <appender-ref ref="EVENTS_FILE"/>
+        <appender-ref ref="STDOUT"/>
+    </logger>
+
     <root level="TRACE">
         <appender-ref ref="STDOUT" />
     </root>

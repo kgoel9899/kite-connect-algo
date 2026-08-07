@@ -75,21 +75,25 @@ public class StrategyUtil {
         }
     }
     /**
-     * Places a pending stop order for an ENTRY, i.e. a buy that rests until price trades
-     * up through the trigger (or a sell that rests until price trades down through it).
+     * Places a stop order that rests until price trades through the trigger. Used for both
+     * sides of a breakout trade: a BUY that rests above the market to enter, and the SELL
+     * that rests below it as the protective stop.
      *
-     * Distinct from {@link #placeRealSLOrder} which inverts the side because it exits an
-     * existing leg. A plain LIMIT order cannot be used here: a buy limit above the market
-     * is marketable and fills immediately, which is the opposite of pending.
+     * Distinct from {@link #placeRealSLOrder}, which infers the side by inverting an
+     * existing leg. Here the side is explicit, because the entry and the exit are placed
+     * from different places at different times.
+     *
+     * A plain LIMIT order cannot be used: a buy limit above the market is marketable and
+     * fills immediately, which is the opposite of pending.
      *
      * @param triggerPrice level at which the order activates
-     * @param limitPrice   worst price accepted once triggered; keep it a little beyond the
-     *                     trigger or a fast move will leave the order unfilled
+     * @param limitPrice   worst price accepted once triggered; keep it beyond the trigger
+     *                     or a fast move triggers the order and leaves it unfilled
      */
-    public static String placeRealEntrySLOrder(String exchange, String tradingSymbol,
-                                               boolean isBuy, boolean intraday,
-                                               double triggerPrice, double limitPrice, int qty,
-                                               KiteConnect kiteConnect) {
+    public static String placeRealStopOrder(String exchange, String tradingSymbol,
+                                            boolean isBuy, boolean intraday,
+                                            double triggerPrice, double limitPrice, int qty,
+                                            String tag, KiteConnect kiteConnect) {
         OrderParams params = new OrderParams();
         params.exchange = exchange;
         params.tradingsymbol = tradingSymbol;
@@ -101,13 +105,63 @@ public class StrategyUtil {
         params.price = limitPrice;
         params.quantity = qty;
         params.validity = Constants.VALIDITY_DAY;
-        params.tag = "momentum15s";
+        params.tag = tag;
         try {
             Order response = kiteConnect.placeOrder(params, Constants.VARIETY_REGULAR);
             return response.orderId;
         } catch (Exception | KiteException e) {
-            logger.error("Could not place entry SL order for {} trigger {} limit {} qty {}. ",
+            logger.error("Could not place stop order for {} trigger {} limit {} qty {}. ",
                     tradingSymbol, triggerPrice, limitPrice, qty, e);
+            return "";
+        }
+    }
+
+    /**
+     * Moves an existing stop order's trigger. Used to trail a stop without cancelling and
+     * re-placing, which would leave the position unprotected in between.
+     *
+     * @return true if Kite accepted the modification
+     */
+    public static boolean modifyStopOrder(String orderId, double triggerPrice, double limitPrice,
+                                          int qty, KiteConnect kiteConnect) {
+        OrderParams params = new OrderParams();
+        params.orderType = Constants.ORDER_TYPE_SL;
+        params.triggerPrice = triggerPrice;
+        params.price = limitPrice;
+        params.quantity = qty;
+        params.validity = Constants.VALIDITY_DAY;
+        try {
+            kiteConnect.modifyOrder(orderId, params, Constants.VARIETY_REGULAR);
+            return true;
+        } catch (Exception | KiteException e) {
+            logger.error("Could not modify stop order {} to trigger {} limit {}. ",
+                    orderId, triggerPrice, limitPrice, e);
+            return false;
+        }
+    }
+
+    /**
+     * Exits a position immediately at market. Used for the end-of-day square-off, where a
+     * resting stop is no longer good enough.
+     */
+    public static String placeRealMarketExitOrder(String exchange, String tradingSymbol,
+                                                  boolean wasBuy, boolean intraday, int qty,
+                                                  String tag, KiteConnect kiteConnect) {
+        OrderParams params = new OrderParams();
+        params.exchange = exchange;
+        params.tradingsymbol = tradingSymbol;
+        params.transactionType = wasBuy ? Constants.TRANSACTION_TYPE_SELL : Constants.TRANSACTION_TYPE_BUY;
+        params.orderType = Constants.ORDER_TYPE_MARKET;
+        if(intraday) params.product = Constants.PRODUCT_MIS;
+        else params.product = Constants.PRODUCT_CNC;
+        params.quantity = qty;
+        params.validity = Constants.VALIDITY_DAY;
+        params.tag = tag;
+        try {
+            Order response = kiteConnect.placeOrder(params, Constants.VARIETY_REGULAR);
+            return response.orderId;
+        } catch (Exception | KiteException e) {
+            logger.error("Could not place market exit order for {} qty {}. ", tradingSymbol, qty, e);
             return "";
         }
     }
