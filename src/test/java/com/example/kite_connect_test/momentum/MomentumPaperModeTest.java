@@ -127,6 +127,29 @@ class MomentumPaperModeTest {
         assertTrue(t.grossPnl() - charges.total() < t.grossPnl());
     }
 
+    /**
+     * The daily and per-symbol caps ration capital, margin and Kite's request budget. A
+     * simulated order consumes none of those, and capping paper would truncate the day's
+     * data at the point the strategy was busiest.
+     */
+    @Test
+    void dailyCapsApplyToRealOrdersOnly() {
+        assertEquals(false, executor.stats().get("dailyCapsApplied"),
+                "paper must log every signal, uncapped");
+
+        executor.setRealOrdersEnabled(true);
+        assertEquals(true, executor.stats().get("dailyCapsApplied"),
+                "real money is capped");
+    }
+
+    @Test
+    void theCapsThemselvesAreStillConfiguredForWhenRealIsSwitchedOn() {
+        // Lifting them in paper must not mean they were removed.
+        assertEquals(50, props.getMaxOrdersPerDay());
+        assertEquals(1, props.getMaxOrdersPerSymbolPerDay());
+        assertEquals(300, props.getPerTokenCooldownSeconds());
+    }
+
     @Test
     void simulatedOrderIdsAreMarkedSoTheLogCanBeSplitByMode() {
         MomentumTrade paper = new MomentumTrade("P", upSignal(1L), "RELIANCE", "NSE");

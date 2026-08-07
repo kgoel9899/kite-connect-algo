@@ -22,11 +22,11 @@ import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Queue;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedQueue;
-import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.LongAdder;
@@ -99,7 +99,7 @@ public class MomentumOrderExecutor implements TickListener {
     /** Trades holding a position. */
     private final Map<Long, MomentumTrade> openTrades = new ConcurrentHashMap<>();
     /** Everything finished today, for the summary and the log. */
-    private final List<MomentumTrade> closedTrades = new CopyOnWriteArrayList<>();
+    private final Queue<MomentumTrade> closedTrades = new ConcurrentLinkedQueue<>();
 
     /** Filled positions waiting for their protective stop to be placed. */
     private final ConcurrentLinkedQueue<MomentumTrade> stopsToPlace = new ConcurrentLinkedQueue<>();
@@ -123,6 +123,7 @@ public class MomentumOrderExecutor implements TickListener {
     private final LongAdder skippedStale = new LongAdder();
     private final LongAdder skippedOutsideHours = new LongAdder();
     private final LongAdder skippedCooldown = new LongAdder();
+    private final LongAdder skippedAlreadyInTrade = new LongAdder();
     private final LongAdder skippedCaps = new LongAdder();
     private final LongAdder skippedAlreadyThrough = new LongAdder();
     private final LongAdder skippedNoMargin = new LongAdder();
@@ -391,25 +392,37 @@ public class MomentumOrderExecutor implements TickListener {
             logger.error("No instrument metadata for token {}, cannot place order", token);
             return;
         }
+        // Not a resource limit but a position rule, so it applies in paper too: you cannot
+        // hold or rest two orders on the same instrument at once, and simulating that would
+        // not represent anything the real system could do.
         if (openTrades.containsKey(token) || entryPending.containsKey(token)) {
-            skippedCooldown.increment();
+            skippedAlreadyInTrade.increment();
             logger.info("Skipping {}: a trade is already live on this instrument", label);
             return;
         }
 
-        Long last = lastOrderAtMs.get(token);
-        if (last != null && System.currentTimeMillis() - last < props.getPerTokenCooldownSeconds() * 1000L) {
-            skippedCooldown.increment();
-            return;
-        }
-        if (ordersToday.getOrDefault(token, 0) >= props.getMaxOrdersPerSymbolPerDay()) {
-            skippedCaps.increment();
-            return;
-        }
-        if (totalOrdersToday() >= props.getMaxOrdersPerDay()) {
-            skippedCaps.increment();
-            logger.warn("Daily order cap of {} reached, ignoring signal for {}", props.getMaxOrdersPerDay(), label);
-            return;
+        // The remaining limits exist to ration capital, margin and Kite's request budget.
+        // None of those are consumed by a simulated order, and applying them to paper
+        // would silently truncate the dataset exactly when the strategy is most active,
+        // biasing a day's analysis towards the morning. Logging uncapped is a superset:
+        // the CSV carries timestamps and symbols, so any cap can be re-imposed at analysis
+        // time, whereas a trade that was never logged cannot be recovered.
+        if (!paperMode()) {
+            Long last = lastOrderAtMs.get(token);
+            if (last != null && System.currentTimeMillis() - last < props.getPerTokenCooldownSeconds() * 1000L) {
+                skippedCooldown.increment();
+                return;
+            }
+            if (ordersToday.getOrDefault(token, 0) >= props.getMaxOrdersPerSymbolPerDay()) {
+                skippedCaps.increment();
+                return;
+            }
+            if (totalOrdersToday() >= props.getMaxOrdersPerDay()) {
+                skippedCaps.increment();
+                logger.warn("Daily order cap of {} reached, ignoring signal for {}",
+                        props.getMaxOrdersPerDay(), label);
+                return;
+            }
         }
 
         boolean buy = signal.isUp();
@@ -911,7 +924,7 @@ public class MomentumOrderExecutor implements TickListener {
         return entryPending.values();
     }
 
-    public List<MomentumTrade> getClosedTrades() {
+    public Collection<MomentumTrade> getClosedTrades() {
         return closedTrades;
     }
 
@@ -1016,6 +1029,8 @@ public class MomentumOrderExecutor implements TickListener {
         m.put("skippedStale", skippedStale.sum());
         m.put("skippedOutsideHours", skippedOutsideHours.sum());
         m.put("skippedCooldown", skippedCooldown.sum());
+        m.put("skippedAlreadyInTrade", skippedAlreadyInTrade.sum());
+        m.put("dailyCapsApplied", !paperMode());
         m.put("skippedCaps", skippedCaps.sum());
         m.put("skippedAlreadyThroughTrigger", skippedAlreadyThrough.sum());
         m.put("skippedNoMargin", skippedNoMargin.sum());
