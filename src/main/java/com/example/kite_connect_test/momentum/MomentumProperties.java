@@ -8,7 +8,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * All tunables for the 30-second momentum scanner. Bound from `momentum.*` in
+ * All tunables for the momentum scanner. Bound from `momentum.*` in
  * application.properties so nothing here needs a recompile to change.
  */
 @Component
@@ -19,17 +19,26 @@ public class MomentumProperties {
     /** Master switch. When false the scanner subscribes to nothing and never runs. */
     private boolean enabled = false;
 
-    /** Candle width. 30s per the strategy definition. */
-    private long bucketMillis = 30_000;
+    /**
+     * Wait this long after application startup before subscribing and scanning. Gives
+     * the rest of the app time to finish its own startup work and the JVM time to warm
+     * up before 1000 full-mode subscriptions land on the socket. The clock starts at
+     * application startup, but the scanner will not start before the websocket is up.
+     */
+    private long startDelaySeconds = 300;
+
+    /** Candle width. */
+    private long bucketMillis = 15_000;
 
     /**
-     * How long after a bucket ends we keep accepting ticks stamped inside it.
-     * The user requirement is "close at system-clock 31s", i.e. 1000ms of grace
-     * on a 30s bucket. Ticks for the bucket that show up after this are dropped.
+     * How long after a window ends we keep accepting ticks stamped inside it. At the
+     * default the window is closed and executed at 16s on a 15s bucket. Ticks for that
+     * window arriving after this are dropped rather than folded into the live window.
+     * Raise to 2000 to catch stragglers up to 2s late, at the cost of acting 1s later.
      */
     private long graceMillis = 1_000;
 
-    /** How often each shard thread checks for buckets whose deadline has passed. */
+    /** How often the aggregator checks for windows whose deadline has passed. */
     private long sweepIntervalMillis = 50;
 
     /**
@@ -38,11 +47,11 @@ public class MomentumProperties {
      */
     private long maxClockSkewMillis = 60_000;
 
-    /** Number of aggregation shards (threads). Tokens are pinned to a shard by token id. */
-    private int shards = 4;
-
-    /** Per-shard inbound queue capacity. shards * this = total tick buffer. */
-    private int shardQueueCapacity = 32_768;
+    /**
+     * Inbound tick buffer. At ~1000 ticks/sec the default is over three minutes of
+     * slack, so the aggregator would have to stall completely before anything is lost.
+     */
+    private int queueCapacity = 200_000;
 
     /** Completed candles retained per token, for the debug endpoints. */
     private int historyPerToken = 20;
@@ -126,7 +135,7 @@ public class MomentumProperties {
     /**
      * Explicit universe, e.g. momentum.symbols=RELIANCE,INFY,TCS. Strongly preferred:
      * the auto-built fallback can only truncate alphabetically, which is not a liquidity
-     * ranking, and a 2%-in-30s rule on illiquid names is mostly noise.
+     * ranking, and a 2%-in-one-window rule on illiquid names is mostly noise.
      */
     private List<String> symbols = new ArrayList<>();
 

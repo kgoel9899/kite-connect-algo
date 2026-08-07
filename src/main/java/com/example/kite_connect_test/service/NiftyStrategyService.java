@@ -809,7 +809,7 @@ public class NiftyStrategyService implements TickListener {
     @Override
     public void onLtpUpdate() {
         if (activeTrades.isEmpty() && pendingOrders.isEmpty()) {
-            // Nothing to check. Worth the early return: with the 30s momentum scanner
+            // Nothing to check. Worth the early return: with the momentum scanner
             // subscribed this is now driven by a continuous tick stream, and the block
             // below spins up and tears down a thread pool on every pass.
             return;

@@ -25,9 +25,9 @@ import java.util.concurrent.atomic.LongAdder;
 /**
  * Consumes signals and places orders, on its own thread.
  *
- * Kept strictly off the aggregation threads: a Kite order round-trip is 100-400ms
- * of blocking network I/O, and stalling a shard thread for that long would let the
- * inbound queue back up and start dropping ticks.
+ * Kept strictly off the aggregator thread: a Kite order round-trip is 100-400ms of
+ * blocking network I/O, and stalling the aggregator for that long would let the
+ * inbound tick queue back up.
  *
  * Guards applied in order: staleness, market hours, per-token cooldown, per-symbol
  * daily cap, global daily cap, then a token-bucket rate limiter that keeps us under
@@ -97,7 +97,7 @@ public class MomentumOrderExecutor {
         logger.info("MomentumOrderExecutor stopped. {}", statsLine());
     }
 
-    /** Called from a shard thread. Non-blocking by contract. */
+    /** Called from the aggregator thread. Non-blocking by contract. */
     public void submit(MomentumSignal signal) {
         received.increment();
         if (!running.get() || queue == null) return;
@@ -203,7 +203,7 @@ public class MomentumOrderExecutor {
         }
     }
 
-    /** Simple token bucket; blocks this thread only, never a shard or reader thread. */
+    /** Simple token bucket; blocks this thread only, never the aggregator or reader. */
     private void acquirePermit() {
         double rate = Math.max(0.1, props.getOrdersPerSecond());
         while (true) {

@@ -316,7 +316,7 @@ public class TickerManager {
 
     /**
      * Full mode: the only mode that includes the exchange timestamp, so it is what the
-     * 30-second candle logic needs. Costs 184 bytes per tick against 44 for quote and
+     * momentum candle logic needs. Costs 184 bytes per tick against 44 for quote and
      * 8 for LTP.
      */
     public void subscribeTokenFull(ArrayList<Long> tokens) {

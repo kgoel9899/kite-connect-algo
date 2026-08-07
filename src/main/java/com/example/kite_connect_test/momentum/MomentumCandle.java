@@ -7,8 +7,8 @@ import java.time.format.DateTimeFormatter;
 /**
  * One fixed-width bucket of one instrument.
  *
- * Mutated only by the shard thread that owns the instrument, then published to
- * readers once sealed, so no synchronisation is needed on the write path.
+ * Mutated only by the aggregator thread, then published to readers once sealed, so
+ * no synchronisation is needed on the write path.
  */
 public final class MomentumCandle {
 

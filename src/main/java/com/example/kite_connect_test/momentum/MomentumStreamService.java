@@ -19,6 +19,9 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.stream.Collectors;
 
@@ -42,6 +45,12 @@ public class MomentumStreamService {
 
     private final AtomicBoolean started = new AtomicBoolean(false);
     private final Map<Long, String> tokenToSymbol = new ConcurrentHashMap<>();
+    private final long applicationStartMs = System.currentTimeMillis();
+    private final ScheduledExecutorService starter = Executors.newSingleThreadScheduledExecutor(r -> {
+        Thread t = new Thread(r, "momentum-starter");
+        t.setDaemon(true);
+        return t;
+    });
 
     public MomentumStreamService(MomentumProperties props,
                                  TickerManager tickerManager,
@@ -62,10 +71,32 @@ public class MomentumStreamService {
             return;
         }
         aggregator.setSignalSink(orderExecutor::submit);
-        tickerManager.addOnConnectedTask(this::start);
+        tickerManager.addOnConnectedTask(this::scheduleStart);
     }
 
-    /** Idempotent; safe to call from the connect callback and from the REST endpoint. */
+    /**
+     * The scanner needs two things before it can do anything: the configured delay since
+     * application startup must have elapsed, and the websocket must be up. This runs on
+     * connect and waits out whatever is left of the delay.
+     *
+     * If login happens later than the delay (the usual case, since the access token
+     * arrives by hand), the remaining wait is zero and the scanner starts immediately.
+     */
+    private void scheduleStart() {
+        long elapsed = System.currentTimeMillis() - applicationStartMs;
+        long remaining = props.getStartDelaySeconds() * 1000L - elapsed;
+        if (remaining <= 0) {
+            logger.info("Momentum start delay of {}s already elapsed since startup, starting now",
+                    props.getStartDelaySeconds());
+            start();
+            return;
+        }
+        logger.info("Momentum scanner will start in {} seconds ({}s after application startup)",
+                remaining / 1000, props.getStartDelaySeconds());
+        starter.schedule(this::start, remaining, TimeUnit.MILLISECONDS);
+    }
+
+    /** Idempotent; safe to call from the scheduler and from the REST endpoint. */
     public synchronized void start() {
         if (!started.compareAndSet(false, true)) {
             logger.info("Momentum scanner already started");

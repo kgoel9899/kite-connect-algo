@@ -5,6 +5,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -29,8 +30,9 @@ class MomentumAggregatorTest {
         props.setBucketMillis(BUCKET_MS);
         props.setGraceMillis(GRACE_MS);
         props.setSweepIntervalMillis(20);
-        props.setShards(1);
-        props.setShardQueueCapacity(1024);
+        // Sized here rather than per-test: the queue is built in start(), which the
+        // aggregator does below, so a later setter would not be picked up.
+        props.setQueueCapacity(200_000);
         props.setMinTicksPerCandle(1);
         props.setMinMovePercent(2.0);
         props.setVolumeMultiple(2.0);
@@ -303,6 +305,65 @@ class MomentumAggregatorTest {
                 .findFirst().orElseThrow();
         assertFalse(b3Candle.isVolumeReliable(), "gap-spanning volume must be flagged");
         assertTrue(signals.isEmpty(), "a +5% move on gap-inflated volume must not fire: " + signals);
+    }
+
+    /**
+     * The claim under test: under a burst far heavier than a real session, every tick is
+     * processed exactly once, in order, and none is dropped or overwritten.
+     *
+     * 500 instruments x 200 ticks = 100,000 ticks pushed from two producer threads (the
+     * shape you get from two websocket connections, each owning a disjoint set of
+     * tokens). A real 1000-instrument session delivers about 1,000 ticks/second.
+     */
+    @Test
+    void processesEveryTickUnderABurstWithoutDroppingOrOverwriting() throws Exception {
+        final int tokens = 500;
+        final int ticksPerToken = 200;
+        final int producers = 2;
+
+        long b0 = nextBucketStart();
+        sleepUntil(b0 + 20);
+        final long stamp = b0 + 50;
+
+        Thread[] threads = new Thread[producers];
+        for (int p = 0; p < producers; p++) {
+            final int producer = p;
+            threads[p] = new Thread(() -> {
+                // Each producer owns a disjoint slice of tokens, so per-token ordering
+                // is guaranteed exactly as it is on a single websocket connection.
+                for (int i = 0; i < ticksPerToken; i++) {
+                    for (long token = producer; token < tokens; token += producers) {
+                        aggregator.ingest(token, 100.0 + i * 0.001, 1_000_000 + i, stamp);
+                    }
+                }
+            });
+        }
+        for (Thread t : threads) t.start();
+        for (Thread t : threads) t.join();
+
+        long expectedTicks = (long) tokens * ticksPerToken;
+        Map<String, Object> stats = aggregator.stats();
+        assertEquals(expectedTicks, (long) (Long) stats.get("ticksIngested"));
+        assertEquals(0L, (long) (Long) stats.get("ticksDroppedQueueFull"),
+                "queue capacity was exceeded; raise momentum.queue-capacity");
+
+        // Let the window close so every candle is sealed and readable.
+        sleepUntil(b0 + BUCKET_MS + GRACE_MS + 600);
+
+        for (long token = 0; token < tokens; token++) {
+            List<MomentumCandle> h = aggregator.getHistory(token);
+            assertEquals(1, h.size(), "token " + token + " should have exactly one sealed window");
+            MomentumCandle c = h.get(0);
+            assertEquals(ticksPerToken, c.getTickCount(),
+                    "token " + token + " lost or duplicated ticks");
+            // First tick only sets the volume baseline, so the accumulated delta is
+            // (ticksPerToken - 1). Any dropped tick would show up here as a short count.
+            assertEquals(ticksPerToken - 1, c.getVolume(), "token " + token + " lost volume");
+            assertEquals(100.0 + (ticksPerToken - 1) * 0.001, c.getClose(), 1e-9,
+                    "token " + token + " did not end on the last tick");
+        }
+
+        assertEquals(0L, (long) (Long) stats.get("lateTicksDroppedAfterSeal"));
     }
 
     /** The first candle after subscribing has no volume baseline and must not trade. */
