@@ -56,7 +56,6 @@ public class TickerManager {
     private final Set<Long> fullModeTokens = ConcurrentHashMap.newKeySet();
     private final Map<Long, MyOHLC> latestTicks = new ConcurrentHashMap<>();
     private final List<TickListener> listeners = new CopyOnWriteArrayList<>();
-    private final List<Runnable> onConnectedTasks = new CopyOnWriteArrayList<>();
 
     private final BlockingQueue<Order> orderUpdates = new LinkedBlockingQueue<>();
     private final ExecutorService kiteOrderProcessor = Executors.newSingleThreadExecutor(r -> {
@@ -135,9 +134,6 @@ public class TickerManager {
                 for (TickListener listener : listeners) {
                     listener.initEmaCrossoverData();
                     listener.subscribeIndices();
-                }
-                for (Runnable task : onConnectedTasks) {
-                    controlExecutor.submit(() -> runQuietly(task));
                 }
             }
         });
@@ -261,12 +257,12 @@ public class TickerManager {
         }
     }
 
-    /** Register work to run once, after the first websocket connection is established. */
-    public void addOnConnectedTask(Runnable task) {
-        onConnectedTasks.add(task);
-        if (initialized && !connections.isEmpty() && connections.get(0).connected) {
-            controlExecutor.submit(() -> runQuietly(task));
+    /** True once at least one websocket connection is up and able to carry subscriptions. */
+    public boolean isConnected() {
+        for (Conn conn : connections) {
+            if (conn.connected) return true;
         }
+        return false;
     }
 
     public void updateTokenQuoteInfo(long token, Quote q) {

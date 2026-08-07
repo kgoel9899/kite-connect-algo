@@ -5,6 +5,7 @@ import com.zerodhatech.kiteconnect.KiteConnect;
 import com.zerodhatech.kiteconnect.kitehttp.exceptions.KiteException;
 import com.zerodhatech.models.Instrument;
 import jakarta.annotation.PostConstruct;
+import jakarta.annotation.PreDestroy;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.scheduling.annotation.Scheduled;
@@ -24,6 +25,7 @@ import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.stream.Collectors;
@@ -32,14 +34,33 @@ import java.util.stream.Collectors;
  * Wires the pieces together: builds the universe, subscribes it in full mode, and
  * routes signals from the aggregator into the order executor.
  *
- * Starts itself once the first websocket connection is up, since subscribing before
- * that would just queue frames against a dead socket.
+ * <h2>Why this does not use {@code @Scheduled} for startup</h2>
+ * It would be the natural choice, and the polling below is deliberately shaped like
+ * {@code @Scheduled(fixedDelay=...)}. The problem is the thread it would run on.
+ * Spring's shared task scheduler defaults to a single thread and this application never
+ * configures otherwise, so every {@code @Scheduled} method in the app -- including
+ * CandleService.flushCandles on a 1-second cadence and the NiftyStrategyService crons --
+ * is serialised on it. The universe screen blocks for the better part of ten seconds
+ * (an instrument dump plus five rate-limited quote calls), which would stall all of
+ * them. Raising spring.task.scheduling.pool.size would fix the stall but would also let
+ * those existing crons run concurrently for the first time, and they share unsynchronised
+ * state, so that is not a safe change to make on their behalf.
+ *
+ * The cheap {@link #logStats()} heartbeat does use {@code @Scheduled}; only the blocking
+ * startup path is kept on a private thread.
  */
 @Service
 public class MomentumStreamService {
 
     private static final Logger logger = LoggerFactory.getLogger(MomentumStreamService.class);
     private static final ZoneId IST = ZoneId.of("Asia/Kolkata");
+
+    /**
+     * How often the startup guards are re-checked. Fine-grained so the scanner goes live
+     * promptly once its preconditions are met; the expensive screen is separately gated
+     * by momentum.universe-retry-seconds.
+     */
+    private static final long POLL_SECONDS = 15;
 
     private final MomentumProperties props;
     private final TickerManager tickerManager;
@@ -53,6 +74,8 @@ public class MomentumStreamService {
     private final long applicationStartMs = System.currentTimeMillis();
     private volatile List<Instrument> instrumentCache;
     private volatile LocalDate instrumentCacheDate;
+    private volatile long lastAttemptMs = 0;
+    private volatile ScheduledFuture<?> poll;
     private final ScheduledExecutorService starter = Executors.newSingleThreadScheduledExecutor(r -> {
         Thread t = new Thread(r, "momentum-starter");
         t.setDaemon(true);
@@ -80,81 +103,98 @@ public class MomentumStreamService {
             return;
         }
         aggregator.setSignalSink(orderExecutor::submit);
-        tickerManager.addOnConnectedTask(this::scheduleStart);
+        poll = starter.scheduleWithFixedDelay(this::tick, POLL_SECONDS, POLL_SECONDS, TimeUnit.SECONDS);
+        logger.info("Momentum scanner armed: will start {}s after application startup, "
+                        + "once the websocket is up and the screen finds a live book",
+                props.getStartDelaySeconds());
+    }
+
+    @PreDestroy
+    void shutdown() {
+        starter.shutdownNow();
     }
 
     /**
-     * The scanner needs the configured delay since application startup to have elapsed
-     * and the websocket to be up. This runs on connect and waits out whatever is left of
-     * the delay.
+     * The periodic guard check. Cheap by design: it returns in microseconds unless it is
+     * actually time to attempt the screen.
      *
-     * If login happens later than the delay (the usual case, since the access token
-     * arrives by hand), the remaining wait is zero and the scanner starts immediately.
+     * Everything in here is wrapped, because a ScheduledExecutorService silently cancels
+     * a repeating task whose body throws -- which would leave the scanner permanently
+     * idle with no error, exactly the failure this polling design exists to avoid.
      */
-    private void scheduleStart() {
-        long elapsed = System.currentTimeMillis() - applicationStartMs;
-        long remaining = props.getStartDelaySeconds() * 1000L - elapsed;
-        if (remaining <= 0) {
-            logger.info("Momentum start delay of {}s already elapsed since startup, starting now",
-                    props.getStartDelaySeconds());
+    private void tick() {
+        try {
+            if (started.get()) {
+                stopPolling();
+                return;
+            }
+            if (!tickerManager.isConnected()) {
+                return;         // no access token yet, or the socket is down
+            }
+            long sinceStartup = System.currentTimeMillis() - applicationStartMs;
+            if (sinceStartup < props.getStartDelaySeconds() * 1000L) {
+                return;         // still inside the startup buffer
+            }
+            if (pastTradingWindow()) {
+                logger.error("Momentum universe was never built and the trading window ({}) "
+                        + "has closed; giving up for today.", props.getTradeToTime());
+                stopPolling();
+                return;
+            }
+            long sinceAttempt = System.currentTimeMillis() - lastAttemptMs;
+            long retryMs = props.getUniverseRetrySeconds() * 1000L;
+            if (lastAttemptMs > 0 && (retryMs <= 0 || sinceAttempt < retryMs)) {
+                // Either retries are disabled, or the last attempt was too recent. The
+                // screen costs five rate-limited quote calls, so it is not free to repeat.
+                if (retryMs <= 0) stopPolling();
+                return;
+            }
             start();
-            return;
+        } catch (Throwable t) {
+            logger.error("Momentum start check failed; will try again in {}s", POLL_SECONDS, t);
         }
-        logger.info("Momentum scanner will start in {} seconds", remaining / 1000);
-        starter.schedule(this::start, remaining, TimeUnit.MILLISECONDS);
+    }
+
+    private void stopPolling() {
+        ScheduledFuture<?> f = poll;
+        if (f != null) f.cancel(false);
+        poll = null;
     }
 
     /**
-     * Idempotent; safe to call from the scheduler and from the REST endpoint.
+     * Idempotent; safe to call from the poller and from the REST endpoint.
      *
      * The universe screen reads the live order book, so it can only succeed while the
-     * market is quoting. Rather than gating on a clock time, this attempts the screen
-     * whenever it is called and retries if the result looks like a closed book, so
-     * starting the app at 06:00, at 09:14 or at 14:00 all converge on a live universe.
+     * market is quoting. Starting the app at 06:00, at 09:14 or at 14:00 all converge on
+     * a live universe: an attempt that comes back looking like a closed book is simply
+     * left for the next poll.
      */
     public synchronized void start() {
         if (started.get()) {
             logger.info("Momentum scanner already started");
             return;
         }
+        lastAttemptMs = System.currentTimeMillis();
         try {
             aggregator.start();
             orderExecutor.start();
             List<Instrument> universe = buildUniverse();
             if (universe.size() < props.getUniverseMinInstruments()) {
-                retryLater(universe.size() + " instruments passed the screen (need at least "
-                        + props.getUniverseMinInstruments() + "); the book is probably not open yet");
+                logger.warn("Universe screen returned {} instruments (need at least {}); "
+                                + "the book is probably not open yet. Retrying in {}s.",
+                        universe.size(), props.getUniverseMinInstruments(),
+                        props.getUniverseRetrySeconds());
                 return;
             }
             subscribe(universe);
             started.set(true);
+            stopPolling();
             logger.info("Momentum scanner live on {} instruments across {} websocket connection(s)",
                     universe.size(), tickerManager.getConnectionCount());
         } catch (Exception | KiteException e) {
-            logger.error("Momentum universe screen failed", e);
-            retryLater("the screen threw " + e.getClass().getSimpleName());
+            logger.error("Momentum universe screen failed; retrying in {}s",
+                    props.getUniverseRetrySeconds(), e);
         }
-    }
-
-    /**
-     * Re-attempt the screen later. Gives up once the trading window has closed, since a
-     * universe built after that cannot be traded today anyway.
-     */
-    private void retryLater(String reason) {
-        long retrySeconds = props.getUniverseRetrySeconds();
-        if (retrySeconds <= 0) {
-            logger.error("Momentum universe not built: {}. Retries are disabled "
-                    + "(momentum.universe-retry-seconds=0), so the scanner stays idle.", reason);
-            return;
-        }
-        if (pastTradingWindow()) {
-            logger.error("Momentum universe not built: {}. The trading window ({}) has closed, "
-                            + "so no further attempts will be made today.",
-                    reason, props.getTradeToTime());
-            return;
-        }
-        logger.warn("Momentum universe not built: {}. Retrying in {} seconds.", reason, retrySeconds);
-        starter.schedule(this::start, retrySeconds, TimeUnit.SECONDS);
     }
 
     private boolean pastTradingWindow() {
