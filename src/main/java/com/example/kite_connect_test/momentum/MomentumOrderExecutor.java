@@ -249,27 +249,21 @@ public class MomentumOrderExecutor implements TickListener {
                 signal, ref.tradingSymbol(), ref.exchange());
         MomentumTradeLog.signal(trade);
 
-        double basis = buy ? signal.candleHigh() : signal.candleLow();
-        double triggerPrice = roundToTick(
-                buy ? basis * (1 + props.getTriggerBufferPercent() / 100.0)
-                    : basis * (1 - props.getTriggerBufferPercent() / 100.0),
-                ref.tickSize(), buy);
-        double limitPrice = roundToTick(
-                buy ? triggerPrice * (1 + props.getLimitBufferPercent() / 100.0)
-                    : triggerPrice * (1 - props.getLimitBufferPercent() / 100.0),
-                ref.tickSize(), buy);
+        EntryLevels levels = entryLevelsFor(signal, ref);
+        double triggerPrice = levels.trigger();
+        double limitPrice = levels.limit();
 
         // Kite rejects a stop whose trigger is already on the wrong side of the last price,
         // and taking it at market would be exactly the chase this design avoids.
         double ltp = tickerManager.getLtpOrElse(token, signal.referencePrice());
-        if ((buy && ltp >= triggerPrice) || (!buy && ltp <= triggerPrice)) {
+        if (alreadyThrough(buy, ltp, triggerPrice)) {
             skippedAlreadyThrough.increment();
             trade.onAborted("price " + ltp + " already through trigger " + triggerPrice);
             MomentumTradeLog.aborted(trade);
             return;
         }
 
-        int qty = (int) Math.floor(props.getCapitalPerTrade() * props.getLeverage() / triggerPrice);
+        int qty = levels.quantity();
         if (qty < 1) {
             skippedCaps.increment();
             trade.onAborted("position value below one share at " + triggerPrice);
@@ -381,10 +375,7 @@ public class MomentumOrderExecutor implements TickListener {
 
             double proposed = stopTriggerFor(trade, candle.getHigh(), candle.getLow(), ref);
             double current = trade.getStopTrigger();
-            // Ratchet only. A window with a lower high must not widen the stop, or the
-            // trail would give back everything it protected.
-            boolean improves = trade.isBuy() ? proposed > current : proposed < current;
-            if (!improves) continue;
+            if (!stopImproves(trade.isBuy(), proposed, current)) continue;
 
             if (props.isDryRun()) {
                 double from = current;
@@ -412,8 +403,52 @@ public class MomentumOrderExecutor implements TickListener {
         }
     }
 
+    // ---- price geometry -----------------------------------------------------
+    //
+    // Longs and shorts are exact mirrors of each other and every sign here is easy to get
+    // backwards, so the four rules are stated once and tested directly:
+    //
+    //   long  entry: BUY  stop above the window HIGH   short entry: SELL stop below the LOW
+    //   long  stop:  SELL stop below the window HIGH   short stop:  BUY  stop above the LOW
+    //   long  trail: stop only ever moves UP           short trail: only ever moves DOWN
+    //   rounding always goes away from the market, so it can never tighten a level
+
+    record EntryLevels(double trigger, double limit, int quantity) { }
+
+    /** Where a signal's entry order rests, and how big it is. */
+    EntryLevels entryLevelsFor(MomentumSignal signal, SymbolRef ref) {
+        boolean buy = signal.isUp();
+        // A long breaks out through the window's high; a short breaks down through its low.
+        double basis = buy ? signal.candleHigh() : signal.candleLow();
+        double trigger = roundToTick(
+                buy ? basis * (1 + props.getTriggerBufferPercent() / 100.0)
+                    : basis * (1 - props.getTriggerBufferPercent() / 100.0),
+                ref.tickSize(), buy);
+        // The limit sits further in the direction of travel, capping slippage on the fill.
+        double limit = roundToTick(
+                buy ? trigger * (1 + props.getLimitBufferPercent() / 100.0)
+                    : trigger * (1 - props.getLimitBufferPercent() / 100.0),
+                ref.tickSize(), buy);
+        int qty = (int) Math.floor(props.getCapitalPerTrade() * props.getLeverage() / trigger);
+        return new EntryLevels(trigger, limit, qty);
+    }
+
+    /** True when price has run past the level we meant to rest at, in the trade's direction. */
+    static boolean alreadyThrough(boolean buy, double lastPrice, double trigger) {
+        return buy ? lastPrice >= trigger : lastPrice <= trigger;
+    }
+
+    /**
+     * True when a proposed stop is better than the current one. A trail must only ever
+     * move towards profit: up for a long, down for a short. Allowing it to move the other
+     * way would hand back exactly what the trail had protected.
+     */
+    static boolean stopImproves(boolean buy, double proposed, double current) {
+        return buy ? proposed > current : proposed < current;
+    }
+
     /** Stop trigger derived from a window's extreme, rounded so it sits outside the level. */
-    private double stopTriggerFor(MomentumTrade trade, double windowHigh, double windowLow, SymbolRef ref) {
+    double stopTriggerFor(MomentumTrade trade, double windowHigh, double windowLow, SymbolRef ref) {
         double basis = trade.isBuy() ? windowHigh : windowLow;
         double raw = trade.isBuy()
                 ? basis * (1 - props.getStopLossPercent() / 100.0)
@@ -423,7 +458,7 @@ public class MomentumOrderExecutor implements TickListener {
         return roundToTick(raw, ref.tickSize(), !trade.isBuy());
     }
 
-    private double stopLimitFor(double trigger, SymbolRef ref, boolean wasBuy) {
+    double stopLimitFor(double trigger, SymbolRef ref, boolean wasBuy) {
         // Exiting a long sells, so the limit sits below the trigger and vice versa.
         double raw = wasBuy
                 ? trigger * (1 - props.getStopLimitBufferPercent() / 100.0)

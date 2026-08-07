@@ -67,8 +67,16 @@ public class MomentumProperties {
     /** How the "moved 2%" is measured. */
     private MoveBasis moveBasis = MoveBasis.CLOSE_OPEN;
 
-    /** Which direction fires an order. */
-    private Direction tradeDirection = Direction.UP_ONLY;
+    /**
+     * Which direction fires an order. Both sides are exact mirrors: an up move rests a BUY
+     * stop above the window's high and protects the fill with a SELL stop below it; a down
+     * move rests a SELL stop below the window's low and protects it with a BUY stop above.
+     *
+     * Short entries are equity intraday sells, so they can only be MIS and must be covered
+     * the same day. Stocks in the trade-to-trade segment cannot be shorted at all and will
+     * come back rejected.
+     */
+    private Direction tradeDirection = Direction.BOTH;
 
     /** A candle with fewer ticks than this is ignored (illiquid / single print). */
     private int minTicksPerCandle = 3;

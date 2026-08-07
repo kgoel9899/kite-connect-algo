@@ -98,6 +98,56 @@ class MomentumAggregatorTest {
     }
 
     @Test
+    void emitsAShortSignalOnADownMove() throws Exception {
+        long b0 = nextBucketStart();
+        long b1 = b0 + BUCKET_MS;
+        long b2 = b1 + BUCKET_MS;
+
+        sleepUntil(b0 + 50);
+        aggregator.ingest(TOKEN, 100.0, 10_000, b0 + 50);
+
+        sleepUntil(b1 + 50);
+        aggregator.ingest(TOKEN, 100.0, 10_100, b1 + 50);   // 100 shares
+
+        // B2: -3% close over open on 300 shares.
+        sleepUntil(b2 + 50);
+        aggregator.ingest(TOKEN, 100.0, 10_200, b2 + 50);
+        aggregator.ingest(TOKEN, 97.0, 10_400, b2 + 800);
+
+        sleepUntil(b2 + BUCKET_MS + GRACE_MS + 400);
+
+        assertEquals(1, signals.size(), "expected a short signal, got " + signals);
+        MomentumSignal s = signals.get(0);
+        assertFalse(s.isUp(), "a down move must produce a short");
+        assertEquals(-3.0, s.movePercent(), 0.05);
+        // The short entry rests below this low, and its stop above it.
+        assertEquals(97.0, s.candleLow(), 1e-6);
+        assertEquals(100.0, s.candleHigh(), 1e-6);
+    }
+
+    @Test
+    void directionSettingSuppressesTheOtherSide() throws Exception {
+        props.setTradeDirection(MomentumProperties.Direction.UP_ONLY);
+
+        long b0 = nextBucketStart();
+        long b1 = b0 + BUCKET_MS;
+        long b2 = b1 + BUCKET_MS;
+
+        sleepUntil(b0 + 50);
+        aggregator.ingest(TOKEN, 100.0, 10_000, b0 + 50);
+
+        sleepUntil(b1 + 50);
+        aggregator.ingest(TOKEN, 100.0, 10_100, b1 + 50);
+
+        sleepUntil(b2 + 50);
+        aggregator.ingest(TOKEN, 100.0, 10_200, b2 + 50);
+        aggregator.ingest(TOKEN, 97.0, 10_400, b2 + 800);   // qualifies, but downwards
+
+        sleepUntil(b2 + BUCKET_MS + GRACE_MS + 400);
+        assertTrue(signals.isEmpty(), "UP_ONLY must not fire on a down move: " + signals);
+    }
+
+    @Test
     void noSignalWhenVolumeDidNotDouble() throws Exception {
         long b0 = nextBucketStart();
         long b1 = b0 + BUCKET_MS;
