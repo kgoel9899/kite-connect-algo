@@ -124,6 +124,75 @@ class MomentumAggregatorTest {
         assertEquals(100.0, s.candleHigh(), 1e-6);
     }
 
+    /**
+     * One trade per instrument per day: once a name has had its turn it is done, however
+     * good the next window looks.
+     */
+    @Test
+    void aRetiredInstrumentNeverSignalsAgain() throws Exception {
+        long b0 = nextBucketStart();
+        long b1 = b0 + BUCKET_MS;
+        long b2 = b1 + BUCKET_MS;
+        long b3 = b2 + BUCKET_MS;
+
+        sleepUntil(b0 + 50);
+        aggregator.ingest(TOKEN, 100.0, 10_000, b0 + 50);
+
+        sleepUntil(b1 + 50);
+        aggregator.ingest(TOKEN, 100.0, 10_100, b1 + 50);
+
+        // B2 qualifies and fires.
+        sleepUntil(b2 + 50);
+        aggregator.ingest(TOKEN, 100.0, 10_200, b2 + 50);
+        aggregator.ingest(TOKEN, 103.0, 10_400, b2 + 800);
+
+        sleepUntil(b2 + BUCKET_MS + GRACE_MS + 400);
+        assertEquals(1, signals.size(), "the first qualifying window must fire");
+
+        // The trade that followed retires the instrument.
+        aggregator.retireToken(TOKEN);
+        assertTrue(aggregator.isRetired(TOKEN));
+        assertEquals(1, aggregator.retiredCount());
+
+        // B3 qualifies just as strongly and must be ignored.
+        sleepUntil(b3 + 50);
+        aggregator.ingest(TOKEN, 103.0, 10_600, b3 + 50);
+        aggregator.ingest(TOKEN, 107.0, 11_000, b3 + 800);
+
+        sleepUntil(b3 + BUCKET_MS + GRACE_MS + 400);
+        assertEquals(1, signals.size(), "a retired instrument must not signal again: " + signals);
+
+        // Candles keep being built while retired, because an open position's stop still
+        // has to trail against them.
+        assertTrue(aggregator.getHistory(TOKEN).stream()
+                        .anyMatch(c -> c.getStartTimeMs() == b3),
+                "the window after retirement must still be recorded");
+    }
+
+    @Test
+    void retirementIsClearedForANewSession() {
+        aggregator.retireToken(TOKEN);
+        assertTrue(aggregator.isRetired(TOKEN));
+
+        aggregator.clearRetired();
+        assertFalse(aggregator.isRetired(TOKEN));
+        assertEquals(0, aggregator.retiredCount());
+    }
+
+    @Test
+    void forgettingAnInstrumentReleasesItsCandleState() throws Exception {
+        long b0 = nextBucketStart();
+        sleepUntil(b0 + 50);
+        aggregator.ingest(TOKEN, 100.0, 10_000, b0 + 50);
+        sleepUntil(b0 + BUCKET_MS + GRACE_MS + 300);
+        assertEquals(1, (int) (Integer) aggregator.stats().get("trackedTokens"));
+
+        aggregator.forgetToken(TOKEN);
+        Thread.sleep(300);
+        assertEquals(0, (int) (Integer) aggregator.stats().get("trackedTokens"),
+                "state must be released once the instrument is unsubscribed");
+    }
+
     @Test
     void directionSettingSuppressesTheOtherSide() throws Exception {
         props.setTradeDirection(MomentumProperties.Direction.UP_ONLY);

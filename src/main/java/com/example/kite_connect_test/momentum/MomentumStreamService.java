@@ -114,6 +114,9 @@ public class MomentumStreamService {
         // Entry orders rest at the exchange, so fills come back asynchronously as order
         // updates rather than as a return value from placeOrder.
         tickerManager.addListener(orderExecutor);
+        // An instrument gets one trade per day. Once that trade is finished there is
+        // nothing left to watch it for, so its feed is given back.
+        orderExecutor.setTokenReleasedSink(this::releaseInstrument);
         poll = starter.scheduleWithFixedDelay(this::tick, POLL_SECONDS, POLL_SECONDS, TimeUnit.SECONDS);
         logger.info("Momentum scanner armed: universe screen at {} (or immediately if the app "
                         + "starts after that), signals {}s later",
@@ -343,6 +346,27 @@ public class MomentumStreamService {
         if (!aggregator.isRunning()) return;
         logger.info("Momentum aggregator: {}", aggregator.statsLine());
         logger.info("Momentum executor: {}", orderExecutor.statsLine());
+    }
+
+    /**
+     * Drops an instrument once its single trade for the day has finished: out of the
+     * universe, off the websocket, and its candle state released.
+     *
+     * Only ever called after the trade reaches a terminal state. Unsubscribing at signal
+     * time would have been cheaper but would have cut off the ticks the entry needs to
+     * fill and the stop needs to trail against.
+     */
+    private void releaseInstrument(long token) {
+        String symbol = tokenToSymbol.remove(token);
+        aggregator.forgetToken(token);
+        try {
+            tickerManager.unsubscribeToken(new ArrayList<>(List.of(token)), true);
+        } catch (Exception e) {
+            logger.error("Failed to unsubscribe {} ({}) after its trade finished", symbol, token, e);
+            return;
+        }
+        logger.info("Released {} after its trade for the day; {} instruments still tracked",
+                symbol == null ? token : symbol, tokenToSymbol.size());
     }
 
     public String symbolFor(long token) {

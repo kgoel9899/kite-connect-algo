@@ -192,13 +192,13 @@ public class MomentumProperties {
      */
     private double ordersPerSecond = 2;
 
-    /** Skip a signal for the same token if one fired within this many seconds. */
-    private long perTokenCooldownSeconds = 300;
-
-    /** Max entries per symbol per day. */
-    private int maxOrdersPerSymbolPerDay = 1;
-
-    /** Max entries across the whole universe per day. */
+    /**
+     * Max entries across the whole universe per day, for REAL orders only. Paper logs
+     * every signal so the day's data is not truncated where the strategy is busiest.
+     *
+     * There is no per-symbol equivalent: an instrument is retired for the session the
+     * moment a trade is placed on it, which is a stricter rule and applies in both modes.
+     */
     private int maxOrdersPerDay = 50;
 
     /** A signal older than this by the time the executor reaches it is dropped, not chased. */

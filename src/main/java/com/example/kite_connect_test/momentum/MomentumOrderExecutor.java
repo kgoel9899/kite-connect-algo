@@ -30,6 +30,7 @@ import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.LongAdder;
+import java.util.function.Consumer;
 
 /**
  * Runs the full trade lifecycle: rest an entry above the signal window, protect the fill
@@ -71,6 +72,7 @@ public class MomentumOrderExecutor implements TickListener {
     private final MomentumProperties props;
     private final KiteConnect kiteConnect;
     private final TickerManager tickerManager;
+    private final MomentumAggregator aggregator;
 
     private BlockingQueue<MomentumSignal> queue;
     private Thread worker;
@@ -106,6 +108,10 @@ public class MomentumOrderExecutor implements TickListener {
     /** token -> latest completed window, coalesced. Only the newest matters for a trail. */
     private final Map<Long, MomentumCandle> pendingTrails = new ConcurrentHashMap<>();
 
+    /** Retired instruments whose trade has finished and whose feed can now be released. */
+    private final ConcurrentLinkedQueue<Long> tokensToRelease = new ConcurrentLinkedQueue<>();
+    private volatile Consumer<Long> tokenReleasedSink = t -> { };
+
     private final Map<Long, Long> lastOrderAtMs = new ConcurrentHashMap<>();
     private final Map<Long, Integer> ordersToday = new ConcurrentHashMap<>();
     private volatile LocalDate countersDate = LocalDate.now(IST);
@@ -122,8 +128,9 @@ public class MomentumOrderExecutor implements TickListener {
     private final LongAdder unprotected = new LongAdder();
     private final LongAdder skippedStale = new LongAdder();
     private final LongAdder skippedOutsideHours = new LongAdder();
-    private final LongAdder skippedCooldown = new LongAdder();
     private final LongAdder skippedAlreadyInTrade = new LongAdder();
+    private final LongAdder skippedRetired = new LongAdder();
+    private final LongAdder tokensReleased = new LongAdder();
     private final LongAdder skippedCaps = new LongAdder();
     private final LongAdder skippedAlreadyThrough = new LongAdder();
     private final LongAdder skippedNoMargin = new LongAdder();
@@ -136,10 +143,20 @@ public class MomentumOrderExecutor implements TickListener {
 
     public record SymbolRef(String exchange, String tradingSymbol, double tickSize) { }
 
-    public MomentumOrderExecutor(MomentumProperties props, KiteConnect kiteConnect, TickerManager tickerManager) {
+    public MomentumOrderExecutor(MomentumProperties props, KiteConnect kiteConnect,
+                                 TickerManager tickerManager, MomentumAggregator aggregator) {
         this.props = props;
         this.kiteConnect = kiteConnect;
         this.tickerManager = tickerManager;
+        this.aggregator = aggregator;
+    }
+
+    /**
+     * Called once an instrument's trade has finished and its feed is no longer needed.
+     * Wired by the stream service to drop it from the universe and unsubscribe it.
+     */
+    public void setTokenReleasedSink(Consumer<Long> sink) {
+        this.tokenReleasedSink = sink;
     }
 
     public void registerSymbol(long token, String exchange, String tradingSymbol, double tickSize) {
@@ -355,6 +372,7 @@ public class MomentumOrderExecutor implements TickListener {
                 MomentumSignal signal = queue.poll(250, TimeUnit.MILLISECONDS);
                 if (signal != null) handleSignal(signal);
                 processPaperCandles();
+                releaseFinishedTokens();
                 placeQueuedStops();
                 applyPendingTrails();
                 sweepStalePendingOrders();
@@ -392,31 +410,29 @@ public class MomentumOrderExecutor implements TickListener {
             logger.error("No instrument metadata for token {}, cannot place order", token);
             return;
         }
-        // Not a resource limit but a position rule, so it applies in paper too: you cannot
-        // hold or rest two orders on the same instrument at once, and simulating that would
-        // not represent anything the real system could do.
+        // One trade per instrument per day. A name that has had its turn is finished for
+        // the session whatever it does afterwards, so this applies in paper too: it is the
+        // strategy's own rule, not a limit on capital.
+        if (aggregator.isRetired(token)) {
+            skippedRetired.increment();
+            return;
+        }
+        // Same rule while the first trade is still running: you cannot hold or rest two
+        // orders on the same instrument at once.
         if (openTrades.containsKey(token) || entryPending.containsKey(token)) {
             skippedAlreadyInTrade.increment();
             logger.info("Skipping {}: a trade is already live on this instrument", label);
             return;
         }
 
-        // The remaining limits exist to ration capital, margin and Kite's request budget.
-        // None of those are consumed by a simulated order, and applying them to paper
-        // would silently truncate the dataset exactly when the strategy is most active,
-        // biasing a day's analysis towards the morning. Logging uncapped is a superset:
-        // the CSV carries timestamps and symbols, so any cap can be re-imposed at analysis
-        // time, whereas a trade that was never logged cannot be recovered.
+        // The global daily cap rations capital, margin and Kite's request budget. None of
+        // those are consumed by a simulated order, and capping paper would truncate the
+        // dataset exactly when the strategy is most active. Logging uncapped is a superset:
+        // the CSV carries timestamps, so a cap can be re-imposed at analysis time, whereas
+        // a trade that was never logged cannot be recovered.
+        // Per-symbol limits are gone entirely -- retirement above is a stricter version of
+        // the same thing and applies in both modes.
         if (!paperMode()) {
-            Long last = lastOrderAtMs.get(token);
-            if (last != null && System.currentTimeMillis() - last < props.getPerTokenCooldownSeconds() * 1000L) {
-                skippedCooldown.increment();
-                return;
-            }
-            if (ordersToday.getOrDefault(token, 0) >= props.getMaxOrdersPerSymbolPerDay()) {
-                skippedCaps.increment();
-                return;
-            }
             if (totalOrdersToday() >= props.getMaxOrdersPerDay()) {
                 skippedCaps.increment();
                 logger.warn("Daily order cap of {} reached, ignoring signal for {}",
@@ -461,6 +477,7 @@ public class MomentumOrderExecutor implements TickListener {
             trade.onEntryPlaced(paperId, triggerPrice, limitPrice, qty);
             tradesByOrderId.put(paperId, trade);
             entryPending.put(token, trade);
+            retire(token, label);
             placed.increment();
             lastOrderAtMs.put(token, System.currentTimeMillis());
             ordersToday.merge(token, 1, Integer::sum);
@@ -493,6 +510,7 @@ public class MomentumOrderExecutor implements TickListener {
         trade.onEntryPlaced(orderId, triggerPrice, limitPrice, qty);
         tradesByOrderId.put(orderId, trade);
         entryPending.put(token, trade);
+        retire(token, label);
         placed.increment();
         MomentumTradeLog.entryPlaced(trade);
     }
@@ -733,6 +751,45 @@ public class MomentumOrderExecutor implements TickListener {
         pendingTrails.remove(trade.getInstrumentToken());
         closedTrades.add(trade);
         MomentumTradeLog.exit(trade);
+        releaseWhenFinished(trade);
+    }
+
+    /**
+     * Marks an instrument as done for the day. The feed is deliberately NOT dropped here:
+     * the trade that just started still needs ticks to fill, trail its stop and exit.
+     * Only the right to signal again is withdrawn.
+     */
+    private void retire(long token, String label) {
+        // Held in the aggregator so evaluation stops there too, rather than emitting
+        // signals the executor would only throw away.
+        aggregator.retireToken(token);
+        MomentumTradeLog.note(label, "RETIRE   {} is done for the day; no further signals "
+                + "will be taken on it", label);
+    }
+
+    /**
+     * Queues the instrument's feed for release now that nothing depends on it. Queued
+     * rather than done inline because this is reached from the ticker's order-update
+     * thread as well as the executor's, and unsubscribing belongs on the executor.
+     */
+    private void releaseWhenFinished(MomentumTrade trade) {
+        long token = trade.getInstrumentToken();
+        if (openTrades.containsKey(token) || entryPending.containsKey(token)) return;
+        tokensToRelease.offer(token);
+    }
+
+    /** Drops finished instruments from the feed. Executor thread only. */
+    private void releaseFinishedTokens() {
+        Long token;
+        while ((token = tokensToRelease.poll()) != null) {
+            if (openTrades.containsKey(token) || entryPending.containsKey(token)) continue;
+            try {
+                tokenReleasedSink.accept(token);
+                tokensReleased.increment();
+            } catch (Exception e) {
+                logger.error("Failed to release instrument {} from the feed", token, e);
+            }
+        }
     }
 
     // ---- order updates ------------------------------------------------------
@@ -778,6 +835,7 @@ public class MomentumOrderExecutor implements TickListener {
                     entryPending.remove(trade.getInstrumentToken());
                     trade.onAborted("entry rejected: " + order.statusMessage);
                     MomentumTradeLog.aborted(trade);
+                    releaseWhenFinished(trade);
                 } else {
                     unprotected.increment();
                     MomentumTradeLog.stopFailed(trade, trade.recordStopAttempt(),
@@ -800,6 +858,7 @@ public class MomentumOrderExecutor implements TickListener {
                     } else {
                         trade.onAborted("entry cancelled without filling");
                         MomentumTradeLog.aborted(trade);
+                        releaseWhenFinished(trade);
                     }
                 } else if (qty > 0) {
                     double avg = parseDouble(order.averagePrice, trade.getStopTrigger());
@@ -837,6 +896,7 @@ public class MomentumOrderExecutor implements TickListener {
             // Nothing to cancel at the exchange; just record the outcome.
             trade.onAborted(reason);
             MomentumTradeLog.aborted(trade);
+            releaseWhenFinished(trade);
             return;
         }
         try {
@@ -844,6 +904,7 @@ public class MomentumOrderExecutor implements TickListener {
             kiteConnect.cancelOrder(orderId, Constants.VARIETY_REGULAR);
             trade.onAborted(reason);
             MomentumTradeLog.aborted(trade);
+            releaseWhenFinished(trade);
         } catch (Exception | KiteException e) {
             // Most likely it filled between the check and the cancel; the order update
             // will settle it either way.
@@ -984,6 +1045,7 @@ public class MomentumOrderExecutor implements TickListener {
             logSessionSummary();
             ordersToday.clear();
             lastOrderAtMs.clear();
+            aggregator.clearRetired();
             tradesByOrderId.clear();
             entryPending.clear();
             openTrades.clear();
@@ -1028,8 +1090,10 @@ public class MomentumOrderExecutor implements TickListener {
         m.put("cancelledUntriggered", cancelledStale.sum());
         m.put("skippedStale", skippedStale.sum());
         m.put("skippedOutsideHours", skippedOutsideHours.sum());
-        m.put("skippedCooldown", skippedCooldown.sum());
         m.put("skippedAlreadyInTrade", skippedAlreadyInTrade.sum());
+        m.put("skippedRetiredForToday", skippedRetired.sum());
+        m.put("instrumentsRetired", aggregator.retiredCount());
+        m.put("instrumentsReleased", tokensReleased.sum());
         m.put("dailyCapsApplied", !paperMode());
         m.put("skippedCaps", skippedCaps.sum());
         m.put("skippedAlreadyThroughTrigger", skippedAlreadyThrough.sum());

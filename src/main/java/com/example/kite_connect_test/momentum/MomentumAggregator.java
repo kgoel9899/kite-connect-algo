@@ -79,6 +79,15 @@ public class MomentumAggregator {
     private final Map<Long, List<MomentumCandle>> history = new ConcurrentHashMap<>();
     private final Map<Long, MomentumCandle> lastSealed = new ConcurrentHashMap<>();
 
+    /**
+     * Instruments that already produced a trade today and are done for the session.
+     * Checked before evaluating, so a retired name costs nothing but the candle build.
+     */
+    private final java.util.Set<Long> retired = ConcurrentHashMap.newKeySet();
+
+    /** Retired tokens whose state is waiting to be dropped by the aggregator thread. */
+    private final java.util.Queue<Long> forgetRequests = new java.util.concurrent.ConcurrentLinkedQueue<>();
+
     private volatile Consumer<MomentumSignal> signalSink = s -> { };
 
     /**
@@ -112,6 +121,38 @@ public class MomentumAggregator {
 
     public void setCandleSink(Consumer<MomentumCandle> sink) {
         this.candleSink = sink;
+    }
+
+    /**
+     * Retires an instrument for the rest of the session: it will never signal again.
+     *
+     * Called as soon as a trade is placed on it, while the position may still be open, so
+     * candles keep being built for the stop to trail against. The state itself is only
+     * released later, via {@link #forgetToken}, once nothing depends on it.
+     */
+    public void retireToken(long instrumentToken) {
+        retired.add(instrumentToken);
+    }
+
+    public boolean isRetired(long instrumentToken) {
+        return retired.contains(instrumentToken);
+    }
+
+    public int retiredCount() {
+        return retired.size();
+    }
+
+    /**
+     * Releases an instrument's candle state. Queued rather than applied directly because
+     * the aggregator thread is the sole owner of that map.
+     */
+    public void forgetToken(long instrumentToken) {
+        forgetRequests.offer(instrumentToken);
+    }
+
+    /** Start of a new session: everything retired yesterday is tradeable again. */
+    public void clearRetired() {
+        retired.clear();
     }
 
     public synchronized void start() {
@@ -201,6 +242,7 @@ public class MomentumAggregator {
         m.put("maxQueueDepth", maxQueueDepth);
         m.put("queueCapacity", props.getQueueCapacity());
         m.put("trackedTokens", trackedTokens);
+        m.put("retiredTokens", retired.size());
         return m;
     }
 
@@ -252,6 +294,13 @@ public class MomentumAggregator {
                     int drained = 0;
                     while (drained++ < DRAIN_BATCH && (e = inbound.poll()) != null) {
                         apply(e);
+                    }
+                }
+                Long forget;
+                while ((forget = forgetRequests.poll()) != null) {
+                    // Owned by this thread, so the removal happens here and nowhere else.
+                    if (states.remove(forget) != null) {
+                        trackedTokens = states.size();
                     }
                 }
                 long now = System.currentTimeMillis();
@@ -403,6 +452,9 @@ public class MomentumAggregator {
     }
 
     private void evaluate(MomentumCandle candle, MomentumCandle previous) {
+        // One trade per instrument per day: a name that has already had its turn is done,
+        // however good the next window looks.
+        if (retired.contains(candle.getInstrumentToken())) return;
         if (!candle.isVolumeReliable()) return;
         if (previous == null || !previous.isVolumeReliable()) return;
         if (props.isRequireContiguousPreviousCandle()

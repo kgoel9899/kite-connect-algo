@@ -21,7 +21,7 @@ class MomentumPaperModeTest {
         props.setPaperSlippagePercent(0.05);
         // kiteConnect is null on purpose: any attempt to place a real order would throw,
         // so these tests fail loudly if the paper path ever reaches the broker.
-        executor = new MomentumOrderExecutor(props, null, null);
+        executor = new MomentumOrderExecutor(props, null, null, new MomentumAggregator(props));
     }
 
     @Test
@@ -143,11 +143,9 @@ class MomentumPaperModeTest {
     }
 
     @Test
-    void theCapsThemselvesAreStillConfiguredForWhenRealIsSwitchedOn() {
-        // Lifting them in paper must not mean they were removed.
+    void theGlobalCapIsStillConfiguredForWhenRealIsSwitchedOn() {
+        // Lifting it in paper must not mean it was removed.
         assertEquals(50, props.getMaxOrdersPerDay());
-        assertEquals(1, props.getMaxOrdersPerSymbolPerDay());
-        assertEquals(300, props.getPerTokenCooldownSeconds());
     }
 
     @Test

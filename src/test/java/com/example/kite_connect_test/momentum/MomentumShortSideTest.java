@@ -28,7 +28,7 @@ class MomentumShortSideTest {
         props.setLimitBufferPercent(0.30);
         props.setStopLossPercent(2.0);
         props.setStopLimitBufferPercent(0.50);
-        executor = new MomentumOrderExecutor(props, null, null);
+        executor = new MomentumOrderExecutor(props, null, null, new MomentumAggregator(props));
         ref = new MomentumOrderExecutor.SymbolRef("NSE", "RELIANCE", 0.05);
     }
 
