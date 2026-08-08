@@ -6,10 +6,9 @@ start and stop it around market hours.
 
 Written for **ap-south-1 (Mumbai)** — closest to NSE, which matters for feed latency.
 
-> **The web UI has a button that places real orders with your money.** The setup below opens
-> **port 22 to your own IP address only**, and reaches the UI through an SSH tunnel. Do not
-> shortcut this by opening port 9899 to the internet — that would put a live trading UI on a
-> public address with no authentication in front of it.
+> **The web UI has a button that places real orders with your money, and no login in front of
+> it.** Access is controlled entirely by a security group holding your current public IP,
+> refreshed daily. That is the whole perimeter — never widen it to `0.0.0.0/0`.
 
 ---
 
@@ -19,7 +18,7 @@ Written for **ap-south-1 (Mumbai)** — closest to NSE, which matters for feed l
 2. [Before you start](#2-before-you-start)
 3. [Get the secrets out of the repository](#3-get-the-secrets-out-of-the-repository)
 4. [IAM role](#4-iam-role)
-5. [Security group](#5-security-group)
+5. [Security groups](#5-security-groups)
 6. [Launch the instance](#6-launch-the-instance)
 7. [Base software](#7-base-software)
 8. [Deploy the application](#8-deploy-the-application)
@@ -38,15 +37,18 @@ Written for **ap-south-1 (Mumbai)** — closest to NSE, which matters for feed l
 
 ```
    your laptop
-        │  ssh -L 9899:localhost:9899   (port 22, your IP only)
+        │  browser :9899   +   ssh :22
+        │  both allowed only from today's public IP
         ▼
 ┌───────────────────────────────────────────────┐
 │  EC2 t4g.small, ap-south-1                    │
-│  inbound: 22 from your IP. Nothing else.      │
+│                                               │
+│  SG "base"    no inbound, never edited        │
+│  SG "access"  22 + 9899 from your IP, daily   │
 │                                               │
 │   systemd ── java -jar kite-connect-test.jar  │
 │                    │                          │
-│                    ├─ :9899  web UI (localhost only, via the tunnel)
+│                    ├─ :9899  web UI           │
 │                    ├─ /var/log/kite/*.log|csv │
 │                    └─ outbound 443 ──────────────► Kite API + websocket
 └───────────────────────────────────────────────┘
@@ -54,8 +56,8 @@ Written for **ap-south-1 (Mumbai)** — closest to NSE, which matters for feed l
         │  EventBridge Scheduler: start 09:00 IST, stop 15:45 IST
 ```
 
-The only thing listening publicly is SSH, restricted to your own address. The trading UI is
-never exposed — it is reached through the tunnel, on `localhost`.
+Nothing is reachable from any address but yours. The two-group split exists so the group you
+edit every morning contains nothing but that day's rules.
 
 ---
 
@@ -170,39 +172,75 @@ aws iam add-role-to-instance-profile \
 
 ---
 
-## 5. Security group
+## 5. Security groups
 
-**One inbound rule: port 22, from your address only.** Port 9899 is never opened — the UI
-comes through the SSH tunnel in [section 9](#9-reaching-the-ui).
+Two groups, both attached to the instance. A security group's rules are the **union** of
+every group attached, which is what makes this split work: one group is permanent
+infrastructure, the other is the thing you edit every day.
+
+| Group | Holds | Changes |
+|---|---|---|
+| `${NAME}-base` | nothing inbound | never |
+| `${NAME}-access` | ports 22 and 9899 from your current public IP | daily, as your ISP reassigns it |
+
+Keeping them apart means the daily edit only ever touches a group whose entire purpose is to
+be edited. A mistake there cannot damage anything else, and `describe-security-groups` on it
+answers "what is currently allowed in" without reading past a pile of static rules.
 
 ```bash
 VPC=$(aws ec2 describe-vpcs --filters Name=isDefault,Values=true \
       --query 'Vpcs[0].VpcId' --output text)
 
-SG=$(aws ec2 create-security-group --group-name ${NAME}-sg \
-     --description "Kite momentum: ssh from my IP only" --vpc-id $VPC \
+BASE_SG=$(aws ec2 create-security-group --group-name ${NAME}-base \
+     --description "Kite momentum: no inbound" --vpc-id $VPC \
      --query GroupId --output text)
-echo "SG=$SG"
 
-MYIP=$(curl -s https://checkip.amazonaws.com)
-aws ec2 authorize-security-group-ingress --group-id $SG \
-  --protocol tcp --port 22 --cidr ${MYIP}/32
+ACCESS_SG=$(aws ec2 create-security-group --group-name ${NAME}-access \
+     --description "Kite momentum: my IP, refreshed daily" --vpc-id $VPC \
+     --query GroupId --output text)
+
+echo "BASE_SG=$BASE_SG  ACCESS_SG=$ACCESS_SG"     # keep both
 ```
 
-Default egress is allow-all, which is what the app needs for Kite.
+Default egress is allow-all, which is what the app needs to reach Kite.
 
-> **Your home IP will change.** When SSH starts timing out, that is usually why. Re-run:
->
-> ```bash
-> OLD=$(aws ec2 describe-security-groups --group-ids $SG \
->       --query 'SecurityGroups[0].IpPermissions[0].IpRanges[0].CidrIp' --output text)
-> aws ec2 revoke-security-group-ingress --group-id $SG --protocol tcp --port 22 --cidr $OLD
-> aws ec2 authorize-security-group-ingress --group-id $SG --protocol tcp --port 22 \
->   --cidr "$(curl -s https://checkip.amazonaws.com)/32"
-> ```
->
-> **Never widen this to `0.0.0.0/0`.** An open SSH port is scanned within minutes, and this
-> box holds credentials that can trade your account.
+### The daily refresh
+
+Save this as `kite-allow-me.sh`. It revokes whatever was allowed yesterday and authorizes
+today's address, for both ports:
+
+```bash
+#!/bin/bash
+set -euo pipefail
+ACCESS_SG=sg-xxxxxxxxxxxx
+PORTS="22 9899"
+
+MYIP="$(curl -s https://checkip.amazonaws.com)/32"
+
+# Drop every existing rule, whatever it is -- yesterday's IP, or one you forgot about.
+EXISTING=$(aws ec2 describe-security-groups --group-ids $ACCESS_SG \
+           --query 'SecurityGroups[0].IpPermissions' --output json)
+if [ "$EXISTING" != "[]" ]; then
+  aws ec2 revoke-security-group-ingress --group-id $ACCESS_SG \
+    --ip-permissions "$EXISTING"
+fi
+
+for P in $PORTS; do
+  aws ec2 authorize-security-group-ingress --group-id $ACCESS_SG \
+    --protocol tcp --port $P --cidr "$MYIP"
+done
+
+echo "allowed $MYIP on: $PORTS"
+```
+
+Revoking the whole `IpPermissions` block rather than a remembered CIDR is deliberate — it
+converges on "only today's IP" no matter what state the group was left in, so a day you
+forgot to run it, or ran it from a different network, does not silently leave an extra
+address allowed.
+
+> **`0.0.0.0/0` is the one thing never to put in here.** Both ports matter: 22 is scanned
+> within minutes of opening, and 9899 is an unauthenticated UI with a button that places real
+> orders. The IP allowlist is the *only* access control in front of either.
 
 ---
 
@@ -226,7 +264,7 @@ aws ec2 run-instances \
   --image-id $AMI --instance-type t4g.small \
   --key-name ${NAME} \
   --iam-instance-profile Name=${NAME}-ec2 \
-  --security-group-ids $SG --subnet-id $SUBNET \
+  --security-group-ids $BASE_SG $ACCESS_SG --subnet-id $SUBNET \
   --associate-public-ip-address \
   --credit-specification CpuCredits=unlimited \
   --block-device-mappings '[{"DeviceName":"/dev/xvda","Ebs":{"VolumeSize":20,"VolumeType":"gp3","DeleteOnTermination":true}}]' \
@@ -273,7 +311,7 @@ IP=$(aws ec2 describe-instances --instance-ids $IID \
 ssh -i ~/.ssh/${NAME}.pem ec2-user@$IP
 ```
 
-If it times out, your IP has changed since section 5 — re-run the authorize command there.
+If it times out, your IP has changed since section 5 — run `kite-allow-me.sh`.
 
 ```bash
 sudo dnf update -y
@@ -397,37 +435,57 @@ Kite positions after any unplanned restart.
 
 ## 9. Reaching the UI
 
-Port 9899 is not open in the security group, so the UI is reached through an SSH tunnel.
-From your laptop:
+Run the refresh from [section 5](#5-security-groups), then browse straight to it:
 
 ```bash
+./kite-allow-me.sh
+
 IP=$(aws ec2 describe-instances --instance-ids $IID \
      --query 'Reservations[0].Instances[0].PublicIpAddress' --output text)
+echo "http://$IP:9899"
+```
 
+The address changes on every stop/start under the schedule in
+[section 11](#11-start-and-stop-around-market-hours), so look it up rather than bookmarking
+it. A shell function is worth the two minutes:
+
+```bash
+kite-ui() {
+  ~/bin/kite-allow-me.sh
+  local ip=$(aws ec2 describe-instances --instance-ids $IID \
+             --query 'Reservations[0].Instances[0].PublicIpAddress' --output text)
+  echo "http://$ip:9899"
+  open "http://$ip:9899"          # xdg-open on Linux
+}
+```
+
+### What this does and does not protect
+
+The IP allowlist is doing all the work here, and it is a real control — the UI is unreachable
+from anywhere but your current address. Two things it does not cover, both worth a deliberate
+decision rather than a surprise:
+
+**The connection is plain HTTP.** Your Kite `request_token` is pasted into this UI, and the
+session that follows carries it unencrypted across the public internet. Anyone on the path —
+the coffee shop's wifi, the ISP — can read it, and that token exchanges for an access token
+with full trading rights on your account for the day.
+
+**A public IP is often shared.** If you are on mobile data, a corporate network, or an ISP
+using carrier-grade NAT, `checkip.amazonaws.com` returns an address that thousands of other
+subscribers are also behind. `/32` sounds precise but can quietly mean "everyone on this
+tower". A residential broadband IP is usually yours alone; a mobile hotspot usually is not.
+
+If you want to close both, the SSH tunnel does it without changing anything else — drop 9899
+from the `PORTS` list in the refresh script and reach the UI over the forward instead:
+
+```bash
 ssh -i ~/.ssh/${NAME}.pem -L 9899:localhost:9899 ec2-user@$IP
 ```
 
-Leave that shell open and browse to **<http://localhost:9899>**.
-
-`-L 9899:localhost:9899` forwards your local port to port 9899 *on the instance's loopback*,
-so the app is reached without ever accepting a connection from outside. The traffic is
-encrypted by SSH, and the UI's real-orders button stays unreachable to anyone else even if
-they know the instance's address.
-
-> Look the IP up each time — it changes on every stop/start under the schedule in
-> [section 11](#11-start-and-stop-around-market-hours). A shell function saves the typing:
->
-> ```bash
-> kite-tunnel() {
->   local ip=$(aws ec2 describe-instances --instance-ids $IID \
->              --query 'Reservations[0].Instances[0].PublicIpAddress' --output text)
->   ssh -i ~/.ssh/kite-momentum.pem -L 9899:localhost:9899 ec2-user@$ip
-> }
-> ```
->
-> The host key changes with the IP, so SSH will warn about it. `-o StrictHostKeyChecking=no
-> -o UserKnownHostsFile=/dev/null` silences it, at the cost of the check that would catch a
-> man-in-the-middle. Reasonable for a box only you can reach; your call.
+Then browse to **<http://localhost:9899>**. Same UI, encrypted by SSH, and port 9899 accepts
+no connections from anywhere. The cost is a terminal you have to keep open, which is why it
+is offered rather than imposed — on a residential connection, whitelisting the port directly
+is a defensible trade.
 
 ---
 
@@ -449,8 +507,7 @@ The login flow then works like this:
 1. Open `https://kite.zerodha.com/connect/login?v=3&api_key=YOUR_API_KEY` in a browser.
 2. Log in. The browser lands on a dead `127.0.0.1` page — that is expected.
 3. Copy `request_token=...` out of the address bar.
-4. With the tunnel from section 9 up, paste it into the UI at <http://localhost:9899>, which
-   posts to `/api/strategy/set-token`.
+4. Paste it into the UI at `http://$IP:9899`, which posts to `/api/strategy/set-token`.
 
 The application exchanges it for an access token, connects the websocket, and the momentum
 poller takes over from there.
@@ -527,35 +584,38 @@ export IID=i-xxxxxxxxxxxx
 aws ec2 describe-instances --instance-ids $IID \
   --query 'Reservations[0].Instances[0].State.Name' --output text     # expect "running"
 
+# today's IP into the access group, then today's instance address out
+./kite-allow-me.sh
 IP=$(aws ec2 describe-instances --instance-ids $IID \
      --query 'Reservations[0].Instances[0].PublicIpAddress' --output text)
-
-ssh -i ~/.ssh/kite-momentum.pem -L 9899:localhost:9899 ec2-user@$IP
+echo "http://$IP:9899"
 ```
 
 Then, in a browser and a second terminal:
 
-1. Log in to Kite, paste the request token at <http://localhost:9899>.
-2. Confirm the websocket connected and the scanner is armed:
+1. Log in to Kite, paste the request token at `http://$IP:9899`.
+2. Confirm the websocket connected and the scanner is armed. With 9899 open to you, these run
+   from your laptop — no SSH needed:
 
 ```bash
-curl -s localhost:9899/api/momentum/stats | jq '{started, armed, signalsLiveAt, universeSize}'
+export KITE=http://$IP:9899
+curl -s $KITE/api/momentum/stats | jq '{started, armed, signalsLiveAt, universeSize}'
 ```
 
 3. At 09:45 the universe screen runs; at 09:50 signals go live. Check what it selected:
 
 ```bash
-curl -s localhost:9899/api/momentum/universe | jq '{count, symbols: .symbols[:10]}'
+curl -s $KITE/api/momentum/universe | jq '{count, symbols: .symbols[:10]}'
 ```
 
 **During the session**
 
 ```bash
-curl -s localhost:9899/api/momentum/health | jq '{tickLoss, processingLag: .processingLag.verdict, queue: .queue.verdict}'
-curl -s localhost:9899/api/momentum/trades | jq '.open'
+curl -s $KITE/api/momentum/health | jq '{tickLoss, processingLag: .processingLag.verdict, queue: .queue.verdict}'
+curl -s $KITE/api/momentum/trades | jq '.open'
 ```
 
-**The one thing to grep for, every day**
+**The one thing to grep for, every day** — this one needs SSH, since it reads the log file:
 
 ```bash
 sudo grep "POSITION IS UNPROTECTED" /var/log/kite/momentum-events.log
@@ -665,17 +725,21 @@ and forces the token to be entered again. If you must deploy intraday, square of
 
 ## 15. Troubleshooting
 
-**SSH times out** — almost always your home IP changed. Compare the two:
+**SSH or the UI times out** — almost always your IP changed. Compare what you have now
+against what the access group allows:
 
 ```bash
 curl -s https://checkip.amazonaws.com
-aws ec2 describe-security-groups --group-ids $SG \
-  --query 'SecurityGroups[0].IpPermissions[0].IpRanges[*].CidrIp' --output text
+aws ec2 describe-security-groups --group-ids $ACCESS_SG \
+  --query 'SecurityGroups[0].IpPermissions[*].{port:FromPort,cidr:IpRanges[*].CidrIp}'
 ```
 
-If they differ, re-authorize as in [section 5](#5-security-group). If they match, check the
-instance is actually running — the schedule stops it at 15:45 — and that you are using the
-current public IP, which changes on every start.
+If they differ, run `kite-allow-me.sh`. If they match, check the instance is actually running
+— the schedule stops it at 15:45 — and that you are using its *current* address, which
+changes on every start.
+
+A useful discriminator: if SSH works but the browser hangs, the IP is fine and port 9899 is
+missing from the group — check `PORTS` in the refresh script.
 
 **SSH says "Permission denied (publickey)"** — wrong user or wrong key. Amazon Linux uses
 `ec2-user`, not `root` or `ubuntu`, and the key must be the one named at launch. `chmod 400`
