@@ -425,11 +425,38 @@ On the JVM flags: `-Xmx1200m` leaves room for the JVM's own overhead inside 2 GB
 cost more than they return, and the serial collector's pauses at this heap size are well
 under the 50ms that would matter to window closing.
 
-`Restart=on-failure` matters: the process dying mid-session with open positions is the worst
-case, and 15 seconds later it is back. Positions and resting orders live at the exchange, so
-they survive; **in-memory trade state does not**, so a restart mid-session loses the link
-between a live Kite order and the trade record. Check `/api/momentum/trades` against your
-Kite positions after any unplanned restart.
+### What a restart actually costs
+
+`Restart=on-failure` brings the **process** back in 15 seconds. It does not bring the
+application back, and the difference matters mid-session.
+
+`AppConfig` builds `KiteConnect` from the API key alone — the access token is held in memory
+and never persisted. So a restarted process has no Kite session: no websocket, no ticks, no
+orders, until you paste a fresh request token into the UI. Until you do, it is running and
+inert.
+
+What survives, because it lives at Kite rather than here: the filled position, and the
+protective stop resting in the day's order book. Those do not need this application to be
+alive, and Zerodha's MIS auto-square-off (~15:20) will close whatever is left.
+
+What is lost is every in-memory map in `MomentumOrderExecutor` and `MomentumAggregator` —
+there is no persistence and nothing reconciles against Kite at boot:
+
+| Lost | Consequence |
+|---|---|
+| `openTrades` | the stop stops trailing, frozen at its last value |
+| `openTrades` | the 15:12 square-off finds nothing, so exits fall to Zerodha's auto-square-off |
+| `tradesByOrderId` | the fill arrives for an unknown order; no exit row is ever written to the CSV |
+| `retired` | **a stock already traded today is eligible again** |
+| `ordersToday` | **`max-orders-per-day` restarts from zero** |
+
+The last two are the dangerous pair in real mode: a restart at 11:00 can permit a second full
+day's worth of orders on top of the morning's, on names that were supposed to be finished.
+
+**After any unplanned restart, reconcile before re-arming.** Compare
+`GET /api/momentum/trades` against your actual Kite positions and order book, and square off
+by hand anything the application no longer knows it owns. In paper mode none of this applies
+— there is nothing at Kite, only the simulated trades in flight.
 
 ---
 
