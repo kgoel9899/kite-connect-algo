@@ -6,10 +6,10 @@ start and stop it around market hours.
 
 Written for **ap-south-1 (Mumbai)** — closest to NSE, which matters for feed latency.
 
-> **The web UI has a button that places real orders with your money.** The setup below
-> deliberately gives the instance **no public IP and no inbound rules at all**, and reaches
-> the UI through an SSM tunnel instead. Do not shortcut this by opening port 9899 to the
-> internet.
+> **The web UI has a button that places real orders with your money.** The setup below opens
+> **port 22 to your own IP address only**, and reaches the UI through an SSH tunnel. Do not
+> shortcut this by opening port 9899 to the internet — that would put a live trading UI on a
+> public address with no authentication in front of it.
 
 ---
 
@@ -38,38 +38,34 @@ Written for **ap-south-1 (Mumbai)** — closest to NSE, which matters for feed l
 
 ```
    your laptop
-        │  aws ssm start-session  (encrypted, IAM-authenticated, no open ports)
+        │  ssh -L 9899:localhost:9899   (port 22, your IP only)
         ▼
 ┌───────────────────────────────────────────────┐
 │  EC2 t4g.small, ap-south-1                    │
-│  no public IP, no inbound security group rules│
+│  inbound: 22 from your IP. Nothing else.      │
 │                                               │
 │   systemd ── java -jar kite-connect-test.jar  │
 │                    │                          │
-│                    ├─ :9899  web UI (local)   │
+│                    ├─ :9899  web UI (localhost only, via the tunnel)
 │                    ├─ /var/log/kite/*.log|csv │
 │                    └─ outbound 443 ──────────────► Kite API + websocket
-│                                               │
-│   SSM Agent (preinstalled) ──────────────────────► AWS Systems Manager
 └───────────────────────────────────────────────┘
         ▲
         │  EventBridge Scheduler: start 09:00 IST, stop 15:45 IST
 ```
 
-Outbound only. Nothing listens on the public internet.
+The only thing listening publicly is SSH, restricted to your own address. The trading UI is
+never exposed — it is reached through the tunnel, on `localhost`.
 
 ---
 
 ## 2. Before you start
 
-You need an AWS account, the AWS CLI configured locally, and the
-[Session Manager plugin](https://docs.aws.amazon.com/systems-manager/latest/userguide/session-manager-working-with-install-plugin.html)
-for the tunnel in section 9.
+You need an AWS account, the AWS CLI configured locally, and an SSH client.
 
 ```bash
 aws configure                      # region: ap-south-1
 aws sts get-caller-identity        # confirms credentials work
-session-manager-plugin --version   # confirms the plugin is installed
 ```
 
 Set these once per shell for the commands below:
@@ -79,7 +75,16 @@ export AWS_REGION=ap-south-1
 export NAME=kite-momentum
 ```
 
-Running only during market hours, this comes to roughly **₹430/month**. See
+Create the key pair you will use to reach the instance. **This is the only copy** — AWS does
+not store the private half:
+
+```bash
+aws ec2 create-key-pair --key-name ${NAME} \
+  --query KeyMaterial --output text > ~/.ssh/${NAME}.pem
+chmod 400 ~/.ssh/${NAME}.pem
+```
+
+Running only during market hours, this comes to roughly **₹440/month**. See
 [section 16](#16-cost).
 
 ---
@@ -92,30 +97,48 @@ and it is committed. Fix that before the code goes anywhere else.
 **Rotate the secret first** at <https://developers.kite.trade/apps> — assume the committed
 one is compromised, because it is in git history.
 
-Store the new values in SSM Parameter Store:
-
-```bash
-aws ssm put-parameter --name /kite/api-key    --type SecureString --value 'your_api_key'
-aws ssm put-parameter --name /kite/api-secret --type SecureString --value 'your_api_secret'
-```
-
-Then remove them from the properties file. Spring Boot's relaxed binding maps
-`kite.api.key` to the environment variable `KITE_API_KEY`, so no code change is needed:
+Then blank them in the properties file:
 
 ```properties
-# application.properties -- leave these blank; supplied by the environment at runtime
+# application.properties -- supplied by the environment at runtime
 kite.api.key=
 kite.api.secret=
 ```
 
-Section 8 fetches them at start-up. `SecureString` parameters are free up to 10,000
-standard parameters.
+**No code change is needed.** Spring Boot's relaxed binding maps `kite.api.key` to the
+environment variable `KITE_API_KEY`, and environment variables take precedence over
+`application.properties`, so `@Value("${kite.api.key}")` in `AppConfig` picks up whichever is
+set. Locally you can keep using the properties file; on the server the environment wins.
+
+On the instance the credentials live in a root-owned file that only systemd reads
+([section 8](#8-deploy-the-application)):
+
+```bash
+sudo install -d -m 700 /etc/kite
+sudo tee /etc/kite/kite.env >/dev/null <<'ENV'
+KITE_API_KEY=your_api_key
+KITE_API_SECRET=your_api_secret
+ENV
+sudo chmod 600 /etc/kite/kite.env
+```
+
+`0600` and root-owned means the `kite` service account cannot read it, but systemd — which
+runs as root — can, and passes the values to the JVM as environment variables. They are
+never in the repository, never in the jar, and never in a world-readable file.
+
+> Do not `echo` the secret into your shell history. Either use a heredoc as above while
+> typing it, or `sudo nano /etc/kite/kite.env` and paste.
 
 ---
 
 ## 4. IAM role
 
-Two managed policies, plus read access to the two parameters.
+The instance itself needs very little: it reaches Kite over the internet and keeps its
+credentials in a local file. The role exists for two optional conveniences — pulling the jar
+from S3 and pushing trade CSVs back — plus CloudWatch if you ever enable it.
+
+**If you deploy the jar with `scp` and keep the CSVs on the instance, skip this section
+entirely** and launch without `--iam-instance-profile`.
 
 ```bash
 cat > trust.json <<'JSON'
@@ -126,25 +149,19 @@ JSON
 aws iam create-role --role-name ${NAME}-ec2 \
   --assume-role-policy-document file://trust.json
 
-# SSM Session Manager: this is what replaces SSH and inbound ports
-aws iam attach-role-policy --role-name ${NAME}-ec2 \
-  --policy-arn arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore
-
 # Needed only if you enable CloudWatch later (section 13). Harmless now.
 aws iam attach-role-policy --role-name ${NAME}-ec2 \
   --policy-arn arn:aws:iam::aws:policy/CloudWatchAgentServerPolicy
 
-ACCOUNT=$(aws sts get-caller-identity --query Account --output text)
-cat > params.json <<JSON
+# Only if you use S3 for the jar and the trade CSVs. Replace the bucket name.
+cat > s3.json <<'JSON'
 {"Version":"2012-10-17","Statement":[
- {"Effect":"Allow","Action":["ssm:GetParameter","ssm:GetParameters"],
-  "Resource":"arn:aws:ssm:${AWS_REGION}:${ACCOUNT}:parameter/kite/*"},
- {"Effect":"Allow","Action":"kms:Decrypt","Resource":"*",
-  "Condition":{"StringEquals":{"kms:ViaService":"ssm.${AWS_REGION}.amazonaws.com"}}}]}
+ {"Effect":"Allow","Action":["s3:GetObject","s3:PutObject"],
+  "Resource":"arn:aws:s3:::your-bucket/kite/*"}]}
 JSON
 
 aws iam put-role-policy --role-name ${NAME}-ec2 \
-  --policy-name read-kite-params --policy-document file://params.json
+  --policy-name kite-s3 --policy-document file://s3.json
 
 aws iam create-instance-profile --instance-profile-name ${NAME}-ec2
 aws iam add-role-to-instance-profile \
@@ -155,21 +172,37 @@ aws iam add-role-to-instance-profile \
 
 ## 5. Security group
 
-**No inbound rules.** Outbound is open so the app can reach Kite, and SSM works entirely
-over the agent's outbound connection.
+**One inbound rule: port 22, from your address only.** Port 9899 is never opened — the UI
+comes through the SSH tunnel in [section 9](#9-reaching-the-ui).
 
 ```bash
 VPC=$(aws ec2 describe-vpcs --filters Name=isDefault,Values=true \
       --query 'Vpcs[0].VpcId' --output text)
 
 SG=$(aws ec2 create-security-group --group-name ${NAME}-sg \
-     --description "Kite momentum: outbound only" --vpc-id $VPC \
+     --description "Kite momentum: ssh from my IP only" --vpc-id $VPC \
      --query GroupId --output text)
 echo "SG=$SG"
+
+MYIP=$(curl -s https://checkip.amazonaws.com)
+aws ec2 authorize-security-group-ingress --group-id $SG \
+  --protocol tcp --port 22 --cidr ${MYIP}/32
 ```
 
-A new security group has no inbound rules by default, and default egress is allow-all.
-Nothing further to do — that is the whole configuration.
+Default egress is allow-all, which is what the app needs for Kite.
+
+> **Your home IP will change.** When SSH starts timing out, that is usually why. Re-run:
+>
+> ```bash
+> OLD=$(aws ec2 describe-security-groups --group-ids $SG \
+>       --query 'SecurityGroups[0].IpPermissions[0].IpRanges[0].CidrIp' --output text)
+> aws ec2 revoke-security-group-ingress --group-id $SG --protocol tcp --port 22 --cidr $OLD
+> aws ec2 authorize-security-group-ingress --group-id $SG --protocol tcp --port 22 \
+>   --cidr "$(curl -s https://checkip.amazonaws.com)/32"
+> ```
+>
+> **Never widen this to `0.0.0.0/0`.** An open SSH port is scanned within minutes, and this
+> box holds credentials that can trade your account.
 
 ---
 
@@ -180,38 +213,45 @@ it the NFO instrument dump rather than the scanner. ARM is ~25% cheaper than the
 equivalent and the JVM has first-class aarch64 builds.
 
 ```bash
-AMI=$(aws ssm get-parameter \
-  --name /aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-arm64 \
-  --query 'Parameter.Value' --output text)
+AMI=$(aws ec2 describe-images --owners amazon \
+  --filters 'Name=name,Values=al2023-ami-2023.*-kernel-6.1-arm64' \
+            'Name=state,Values=available' \
+  --query 'sort_by(Images,&CreationDate)[-1].ImageId' --output text)
+echo "AMI=$AMI"
 
 SUBNET=$(aws ec2 describe-subnets --filters Name=vpc-id,Values=$VPC \
          --query 'Subnets[0].SubnetId' --output text)
 
 aws ec2 run-instances \
   --image-id $AMI --instance-type t4g.small \
+  --key-name ${NAME} \
   --iam-instance-profile Name=${NAME}-ec2 \
   --security-group-ids $SG --subnet-id $SUBNET \
-  --no-associate-public-ip-address \
+  --associate-public-ip-address \
   --credit-specification CpuCredits=unlimited \
   --block-device-mappings '[{"DeviceName":"/dev/xvda","Ebs":{"VolumeSize":20,"VolumeType":"gp3","DeleteOnTermination":true}}]' \
   --tag-specifications "ResourceType=instance,Tags=[{Key=Name,Value=${NAME}}]" \
   --query 'Instances[0].InstanceId' --output text
 ```
 
-Three flags worth understanding:
+Four flags worth understanding:
 
-- **`--no-associate-public-ip-address`** — no public IPv4 means no ₹62/month charge and
-  nothing reachable from the internet. SSM still works.
+- **`--associate-public-ip-address`** — required, because SSH has to reach the box. This is
+  an auto-assigned IP, billed at ~₹62/month for 142 hours and **only while the instance is
+  running**, so the stop schedule keeps it cheap. It changes on every stop/start, which is
+  why section 9 looks it up each morning rather than hard-coding it.
+- **`--key-name`** — the key pair from section 2. Without it you cannot get in at all, and it
+  cannot be added to a running instance afterwards.
 - **`CpuCredits=unlimited`** — T-series baseline is 20% of 2 vCPUs sustained. This workload
   sits below that, but if a busy open pushes past it you want a few cents of surplus charge
   rather than CPU throttling, which would show up directly as `ProcessingLagP99` climbing.
 - **20 GB gp3** — the jar is 40 MB and the OS ~3 GB; the rest is log headroom. EBS is billed
   even while the instance is stopped, so do not over-provision.
 
-> **A private subnet with no NAT gateway will not work** — the app needs outbound 443 to
-> Kite, and SSM needs it too. The default VPC's subnets have an internet gateway route, which
-> is enough for outbound-only. If you use a custom VPC without one, you need either a NAT
-> gateway (~₹3,000/month, more than everything else combined) or VPC endpoints for SSM.
+> **The subnet must be public** — one with a route to an internet gateway, which the default
+> VPC's subnets have. The app needs outbound 443 to Kite, and you need inbound SSH. A private
+> subnet would need a NAT gateway (~₹3,000/month, more than everything else combined) and
+> still would not accept SSH.
 
 Save the instance ID:
 
@@ -224,14 +264,16 @@ aws ec2 wait instance-status-ok --instance-ids $IID
 
 ## 7. Base software
 
-Connect — no SSH key, no open port:
+Look up the public IP and connect:
 
 ```bash
-aws ssm start-session --target $IID
+IP=$(aws ec2 describe-instances --instance-ids $IID \
+     --query 'Reservations[0].Instances[0].PublicIpAddress' --output text)
+
+ssh -i ~/.ssh/${NAME}.pem ec2-user@$IP
 ```
 
-If this fails, the SSM agent has not registered yet; give it a minute after
-`instance-status-ok` and check the IAM role attached correctly.
+If it times out, your IP has changed since section 5 — re-run the authorize command there.
 
 ```bash
 sudo dnf update -y
@@ -270,42 +312,38 @@ sudo chown kite:kite /opt/kite /var/log/kite
 
 ### The jar
 
-Build locally and copy it up. Without a public IP, the simplest route is S3:
+Build locally and copy it straight up:
 
 ```bash
 # on your laptop
 ./mvnw -DskipTests package
-aws s3 cp target/kite-connect-test-0.0.1-SNAPSHOT.jar s3://your-bucket/kite/app.jar
+scp -i ~/.ssh/${NAME}.pem \
+  target/kite-connect-test-0.0.1-SNAPSHOT.jar ec2-user@$IP:/tmp/app.jar
 ```
 
-Add S3 read to the instance role, then on the instance:
+Then on the instance:
 
 ```bash
-sudo -u kite aws s3 cp s3://your-bucket/kite/app.jar /opt/kite/app.jar
+sudo mv /tmp/app.jar /opt/kite/app.jar
+sudo chown kite:kite /opt/kite/app.jar
 ```
 
-### Credential fetch
+> S3 works too if you prefer not to depend on your laptop's copy — `aws s3 cp` up from
+> local, `aws s3 cp` down on the instance using the role from section 4. `scp` is one fewer
+> moving part for a 40 MB file.
 
-Pulls the secrets from Parameter Store at every start, so they are never written to disk:
+### Credentials
 
-```bash
-sudo tee /opt/kite/env.sh >/dev/null <<'SH'
-#!/bin/bash
-set -euo pipefail
-REGION=ap-south-1
-{
-  echo "KITE_API_KEY=$(aws ssm get-parameter --region $REGION \
-        --name /kite/api-key --with-decryption --query Parameter.Value --output text)"
-  echo "KITE_API_SECRET=$(aws ssm get-parameter --region $REGION \
-        --name /kite/api-secret --with-decryption --query Parameter.Value --output text)"
-} > /run/kite.env
-chmod 600 /run/kite.env
-chown kite:kite /run/kite.env
-SH
-sudo chmod 700 /opt/kite/env.sh
+From [section 3](#3-get-the-secrets-out-of-the-repository), `/etc/kite/kite.env` holds:
+
+```
+KITE_API_KEY=...
+KITE_API_SECRET=...
 ```
 
-`/run` is tmpfs, so the file never touches the disk and disappears on reboot.
+root-owned, mode `0600`. systemd reads it as root and passes the values into the JVM's
+environment; nothing has to be readable by the `kite` account, and the secrets never appear
+in the jar, the properties file, or a process argument.
 
 ### systemd unit
 
@@ -319,8 +357,7 @@ Wants=network-online.target
 [Service]
 Type=simple
 User=kite
-ExecStartPre=/opt/kite/env.sh
-EnvironmentFile=/run/kite.env
+EnvironmentFile=/etc/kite/kite.env
 WorkingDirectory=/opt/kite
 ExecStart=/usr/bin/java \
   -Xms512m -Xmx1200m \
@@ -342,7 +379,8 @@ sudo systemctl enable --now kite
 sudo systemctl status kite
 ```
 
-`ExecStartPre` runs as root to read the parameters, then the JVM runs as `kite`.
+systemd reads `EnvironmentFile` as root before dropping to `User=kite`, which is what lets a
+`0600` root-owned secrets file work with an unprivileged service account.
 
 On the JVM flags: `-Xmx1200m` leaves room for the JVM's own overhead inside 2 GB.
 `UseSerialGC` is deliberate — on a 2-vCPU box with a ~600 MB heap, G1's background threads
@@ -359,20 +397,37 @@ Kite positions after any unplanned restart.
 
 ## 9. Reaching the UI
 
-No public IP and no inbound rules, so the UI is reached through an SSM tunnel. From your
-laptop:
+Port 9899 is not open in the security group, so the UI is reached through an SSH tunnel.
+From your laptop:
 
 ```bash
-aws ssm start-session --target $IID \
-  --document-name AWS-StartPortForwardingSession \
-  --parameters '{"portNumber":["9899"],"localPortNumber":["9899"]}'
+IP=$(aws ec2 describe-instances --instance-ids $IID \
+     --query 'Reservations[0].Instances[0].PublicIpAddress' --output text)
+
+ssh -i ~/.ssh/${NAME}.pem -L 9899:localhost:9899 ec2-user@$IP
 ```
 
-Leave that running and open **<http://localhost:9899>**.
+Leave that shell open and browse to **<http://localhost:9899>**.
 
-This is encrypted, authenticated by IAM, logged in CloudTrail, and exposes nothing publicly.
-For an application with a "place real orders" button, that is the right trade-off against
-the convenience of a public address.
+`-L 9899:localhost:9899` forwards your local port to port 9899 *on the instance's loopback*,
+so the app is reached without ever accepting a connection from outside. The traffic is
+encrypted by SSH, and the UI's real-orders button stays unreachable to anyone else even if
+they know the instance's address.
+
+> Look the IP up each time — it changes on every stop/start under the schedule in
+> [section 11](#11-start-and-stop-around-market-hours). A shell function saves the typing:
+>
+> ```bash
+> kite-tunnel() {
+>   local ip=$(aws ec2 describe-instances --instance-ids $IID \
+>              --query 'Reservations[0].Instances[0].PublicIpAddress' --output text)
+>   ssh -i ~/.ssh/kite-momentum.pem -L 9899:localhost:9899 ec2-user@$ip
+> }
+> ```
+>
+> The host key changes with the IP, so SSH will warn about it. `-o StrictHostKeyChecking=no
+> -o UserKnownHostsFile=/dev/null` silences it, at the cost of the check that would catch a
+> man-in-the-middle. Reasonable for a box only you can reach; your call.
 
 ---
 
@@ -381,8 +436,9 @@ the convenience of a public address.
 Kite access tokens expire every morning, so this is a daily manual step regardless of how
 the infrastructure is set up.
 
-**Redirect URL.** With no public address there is nothing for Kite to redirect to, so set
-the redirect URL in your Kite app to something harmless and static:
+**Redirect URL.** The instance's address changes on every start and port 9899 is not open to
+the internet, so there is nothing stable for Kite to redirect to. Set the redirect URL in
+your Kite app to something harmless and static:
 
 ```
 http://127.0.0.1/
@@ -471,9 +527,10 @@ export IID=i-xxxxxxxxxxxx
 aws ec2 describe-instances --instance-ids $IID \
   --query 'Reservations[0].Instances[0].State.Name' --output text     # expect "running"
 
-aws ssm start-session --target $IID \
-  --document-name AWS-StartPortForwardingSession \
-  --parameters '{"portNumber":["9899"],"localPortNumber":["9899"]}'
+IP=$(aws ec2 describe-instances --instance-ids $IID \
+     --query 'Reservations[0].Instances[0].PublicIpAddress' --output text)
+
+ssh -i ~/.ssh/kite-momentum.pem -L 9899:localhost:9899 ec2-user@$IP
 ```
 
 Then, in a browser and a second terminal:
@@ -589,11 +646,14 @@ nothing. Details in [aws-monitoring.md §11](aws-monitoring.md#11-immediate-aler
 ```bash
 # laptop
 ./mvnw clean test && ./mvnw -DskipTests package
-aws s3 cp target/kite-connect-test-0.0.1-SNAPSHOT.jar s3://your-bucket/kite/app.jar
+IP=$(aws ec2 describe-instances --instance-ids $IID \
+     --query 'Reservations[0].Instances[0].PublicIpAddress' --output text)
+scp -i ~/.ssh/kite-momentum.pem \
+  target/kite-connect-test-0.0.1-SNAPSHOT.jar ec2-user@$IP:/tmp/app.jar
 
 # instance
 sudo systemctl stop kite
-sudo -u kite aws s3 cp s3://your-bucket/kite/app.jar /opt/kite/app.jar
+sudo mv /tmp/app.jar /opt/kite/app.jar && sudo chown kite:kite /opt/kite/app.jar
 sudo systemctl start kite
 sudo journalctl -u kite -f
 ```
@@ -605,19 +665,27 @@ and forces the token to be entered again. If you must deploy intraday, square of
 
 ## 15. Troubleshooting
 
-**`start-session` fails** — the SSM agent has not registered. Check the instance is running,
-the instance profile is attached, and the subnet routes outbound to the internet:
+**SSH times out** — almost always your home IP changed. Compare the two:
 
 ```bash
-aws ssm describe-instance-information \
-  --filters "Key=InstanceIds,Values=$IID" --query 'InstanceInformationList[0].PingStatus'
+curl -s https://checkip.amazonaws.com
+aws ec2 describe-security-groups --group-ids $SG \
+  --query 'SecurityGroups[0].IpPermissions[0].IpRanges[*].CidrIp' --output text
 ```
+
+If they differ, re-authorize as in [section 5](#5-security-group). If they match, check the
+instance is actually running — the schedule stops it at 15:45 — and that you are using the
+current public IP, which changes on every start.
+
+**SSH says "Permission denied (publickey)"** — wrong user or wrong key. Amazon Linux uses
+`ec2-user`, not `root` or `ubuntu`, and the key must be the one named at launch. `chmod 400`
+on the `.pem`, or SSH refuses to use it.
 
 **App will not start**
 
 ```bash
 sudo journalctl -u kite -n 100 --no-pager
-sudo cat /run/kite.env          # as root: are the credentials present?
+sudo cat /etc/kite/kite.env     # as root: are the credentials present and unquoted?
 ```
 
 **Websocket connects but no ticks** — the universe has not been built yet. Before 09:45 that
@@ -659,15 +727,17 @@ prices at ₹88/USD.
 |---|---|
 | EC2 t4g.small, 142 hrs | 210 |
 | EBS 20 GB gp3 (**billed while stopped**) | 160 |
-| Public IPv4 | 0 — none attached |
-| SSM Session Manager | 0 |
-| Parameter Store (standard) | 0 |
+| Public IPv4, 142 hrs (**only while running**) | 62 |
 | EventBridge Scheduler | 0 — free tier |
 | S3 for trade CSVs | ~5 |
 | CloudWatch | 0 — disabled |
-| **Infrastructure** | **≈ ₹375** |
+| **Infrastructure** | **≈ ₹437** |
 | Kite Connect | 0–500 |
-| **Total** | **≈ ₹375–875** |
+| **Total** | **≈ ₹437–937** |
+
+The public IPv4 line is the price of reaching the box over SSH: AWS charges ~$0.005/hour per
+attached address. It accrues only while the instance runs, so the stop schedule keeps it to
+₹62 rather than the ₹320 a permanently-attached address would cost.
 
 **EBS is the largest line.** It is charged while the instance is stopped, so it accrues 24/7
 whatever the schedule. Dropping to 12 GB saves ~₹65 if you ship logs off and cut local
@@ -675,6 +745,10 @@ retention.
 
 Enabling CloudWatch adds ~₹245, or ~₹105 for the cut-down alarm set.
 
-Not worth doing: Savings Plans at 20% utilisation, an Elastic IP (₹320/month, billed even
-when stopped — more than the compute), or Spot (a mid-session interruption with open
-positions is not worth ₹100).
+Not worth doing: Savings Plans at 20% utilisation, or Spot (a mid-session interruption with
+open positions is not worth ₹100).
+
+**An Elastic IP is the tempting mistake.** It would give you one fixed address instead of
+looking the IP up each morning — but an EIP is billed **while the instance is stopped too**,
+turning ₹62 into ₹320/month, more than the compute itself. The lookup is one command; take
+the command.
