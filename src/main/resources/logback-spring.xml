@@ -39,6 +39,27 @@
     </appender>
 
     <!--
+      CloudWatch Embedded Metric Format. One JSON object per line, nothing else, so the
+      CloudWatch agent can ship this file straight to a log group and CloudWatch Logs will
+      extract the metrics on ingestion. Deliberately not on stdout: mixed with prose it
+      would not be parseable as EMF.
+    -->
+    <appender name="METRICS_FILE" class="ch.qos.logback.core.rolling.RollingFileAppender">
+        <file>${LOG_DIR}/momentum-metrics.json</file>
+        <rollingPolicy class="ch.qos.logback.core.rolling.TimeBasedRollingPolicy">
+            <fileNamePattern>${LOG_DIR}/momentum-metrics.%d{yyyy-MM-dd}.json</fileNamePattern>
+            <maxHistory>14</maxHistory>
+        </rollingPolicy>
+        <encoder>
+            <pattern>%msg%n</pattern>
+        </encoder>
+    </appender>
+
+    <logger name="MOMENTUM_METRICS" level="INFO" additivity="false">
+        <appender-ref ref="METRICS_FILE"/>
+    </logger>
+
+    <!--
       additivity=false keeps these out of the root appender, so the CSV is not duplicated
       into stdout where it would be interleaved with everything else.
     -->

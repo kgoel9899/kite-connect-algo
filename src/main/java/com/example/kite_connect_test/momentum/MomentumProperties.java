@@ -19,6 +19,24 @@ public class MomentumProperties {
     /** Master switch. When false the scanner subscribes to nothing and never runs. */
     private boolean enabled = false;
 
+    // ---- CloudWatch metrics -------------------------------------------------
+
+    /**
+     * Emit a CloudWatch Embedded Metric Format line on every heartbeat.
+     *
+     * EMF is a plain log line in a documented JSON shape; CloudWatch Logs turns it into
+     * metrics on ingestion. That keeps the AWS SDK, its credentials and a network round
+     * trip out of this application entirely -- the agent that is already shipping the logs
+     * does the work. Off by default because the line is noise anywhere but AWS.
+     */
+    private boolean metricsEnabled = false;
+
+    /** CloudWatch namespace the metrics appear under. */
+    private String metricsNamespace = "MomentumScanner";
+
+    /** Value of the Environment dimension, so paper and live boxes alarm separately. */
+    private String metricsEnvironment = "prod";
+
     /**
      * Clock time (HH:mm, IST) at which the universe is screened and subscribed. Starting
      * the app later than this builds it immediately instead of waiting for tomorrow.

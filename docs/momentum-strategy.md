@@ -424,13 +424,20 @@ CloudWatch agent can ship the files with **zero code change**.
 |---|---|---|
 | `${LOG_DIR}/momentum-trades.csv` | One row per closed trade — the analysis dataset | daily, 90 days |
 | `${LOG_DIR}/momentum-events.log` | Full lifecycle per trade | daily, 90 days |
+| `${LOG_DIR}/momentum-metrics.json` | One CloudWatch EMF line per minute | daily, 14 days |
 | stdout | Everything, including events | — |
 
 > `LOG_DIR` defaults to `logs/` **relative to the working directory**. On a server set it
 > explicitly: `-DLOG_DIR=/var/log/kite`.
 
-Both use dedicated logger names (`MOMENTUM_TRADES`, `MOMENTUM_EVENTS`) with
-`additivity="false"`, so the CSV never gets interleaved into stdout.
+All three use dedicated logger names (`MOMENTUM_TRADES`, `MOMENTUM_EVENTS`,
+`MOMENTUM_METRICS`) with `additivity="false"`, so the CSV and the EMF lines never get
+interleaved into stdout where neither would be parseable.
+
+**Shipping to CloudWatch:** set `momentum.metrics-enabled=true` and follow
+[docs/aws-monitoring.md](aws-monitoring.md) — agent config, alarm definitions, a dashboard
+and the cost. Metrics reach CloudWatch through the log file, so there is still no AWS SDK
+in the application.
 
 ### Event log
 

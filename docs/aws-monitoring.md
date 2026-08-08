@@ -1,0 +1,442 @@
+# AWS Monitoring Setup
+
+How to get the momentum scanner's logs and metrics into CloudWatch, and what to alarm on.
+
+Nothing here requires the AWS SDK in the application. The app writes files; the CloudWatch
+agent ships them; CloudWatch Logs turns the metrics file into metrics on ingestion. There is
+no `PutMetricData` call, no credentials in the app, no network round trip on a strategy
+thread, and nothing that can fail and take the strategy with it.
+
+---
+
+## 1. What the app produces
+
+| File | Contents | Ship to CloudWatch? |
+|---|---|---|
+| `${LOG_DIR}/momentum-metrics.json` | One EMF line per minute | **Yes — this becomes metrics** |
+| `${LOG_DIR}/momentum-events.log` | Trade lifecycle, one line per event | Yes — for text alarms and forensics |
+| `${LOG_DIR}/momentum-trades.csv` | One row per closed trade | Optional. S3 is a better home for analysis |
+| stdout | Everything | Already captured if you run under systemd/ECS |
+
+Turn the metrics line on:
+
+```properties
+momentum.metrics-enabled=true
+momentum.metrics-namespace=MomentumScanner
+momentum.metrics-environment=prod      # or "paper" — alarms are per-environment
+```
+
+And point `LOG_DIR` somewhere real:
+
+```
+java -DLOG_DIR=/var/log/kite -jar kite-connect-test-0.0.1-SNAPSHOT.jar
+```
+
+---
+
+## 2. What an EMF line looks like
+
+One JSON object per line. The `_aws` block is what CloudWatch keys on; everything else is a
+plain value it reads as a metric.
+
+```json
+{"TicksIngested":29220,"TicksDropped":0,"TicksPerSecond":487.0,
+ "ProcessingLagP50":0,"ProcessingLagP99":4,"ProcessingLagMax":61,
+ "FeedLatencyP50":180,"FeedLatencyP99":690,"SealDelayP99":44,
+ "QueueDepth":12,"QueuePeakUtilisation":0.4,"UnprotectedPositions":0,
+ "OpenPositions":2,"NetPnl":-1731.54,"RealOrdersEnabled":0,"AggregatorRunning":1,
+ "_aws":{"Timestamp":1770000000000,
+   "CloudWatchMetrics":[{"Namespace":"MomentumScanner",
+     "Dimensions":[["Environment"]],
+     "Metrics":[{"Name":"TicksDropped","Unit":"Count"},
+                {"Name":"ProcessingLagP99","Unit":"Milliseconds"}]}]},
+ "Environment":"prod"}
+```
+
+Two behaviours worth knowing:
+
+**Counters are per-interval deltas, not running totals.** `TicksDropped: 0` means "none in
+the last minute", not "none ever". That is what makes a `Sum` alarm over 5 minutes mean
+"dropping right now" instead of "dropped at some point today".
+
+**Latency metrics are absent when nothing was measured.** A minute with no ticks produces no
+`ProcessingLagP99` rather than a zero, because zero would read as perfect performance and
+drag every average down. Set `--treat-missing-data notBreaching` on those alarms.
+
+---
+
+## 3. CloudWatch agent
+
+Install (Amazon Linux 2023):
+
+```bash
+sudo dnf install -y amazon-cloudwatch-agent
+```
+
+`/opt/aws/amazon-cloudwatch-agent/etc/amazon-cloudwatch-agent.json`:
+
+```json
+{
+  "agent": { "run_as_user": "cwagent" },
+  "logs": {
+    "logs_collected": {
+      "files": {
+        "collect_list": [
+          {
+            "file_path": "/var/log/kite/momentum-metrics.json",
+            "log_group_name": "/kite/momentum/metrics",
+            "log_stream_name": "{instance_id}",
+            "retention_in_days": 30
+          },
+          {
+            "file_path": "/var/log/kite/momentum-events.log",
+            "log_group_name": "/kite/momentum/events",
+            "log_stream_name": "{instance_id}",
+            "retention_in_days": 90,
+            "multi_line_start_pattern": "^\\d{4}-\\d{2}-\\d{2}"
+          }
+        ]
+      }
+    }
+  },
+  "metrics": {
+    "namespace": "MomentumScanner/Host",
+    "append_dimensions": { "InstanceId": "${aws:InstanceId}" },
+    "metrics_collected": {
+      "mem": { "measurement": ["mem_used_percent"] },
+      "disk": { "measurement": ["used_percent"], "resources": ["/"] },
+      "cpu": { "measurement": ["cpu_usage_active"], "totalcpu": true }
+    }
+  }
+}
+```
+
+Start it:
+
+```bash
+sudo /opt/aws/amazon-cloudwatch-agent/bin/amazon-cloudwatch-agent-ctl \
+  -a fetch-config -m ec2 -s \
+  -c file:/opt/aws/amazon-cloudwatch-agent/etc/amazon-cloudwatch-agent.json
+```
+
+The instance role needs `CloudWatchAgentServerPolicy`.
+
+> **`/var/log/kite` must be readable by `cwagent`**, and the disk metric matters more than it
+> looks: these logs roll daily and a full disk stops logback writing, which takes the trade
+> record with it.
+
+Metrics appear under the `MomentumScanner` namespace within a minute or two of the first
+line. **They only exist once published** — you cannot create an alarm on a metric CloudWatch
+has never seen, so start the app before running section 5.
+
+---
+
+## 4. SNS topic
+
+```bash
+aws sns create-topic --name kite-momentum-alerts
+aws sns subscribe --topic-arn arn:aws:sns:ap-south-1:<ACCOUNT>:kite-momentum-alerts \
+  --protocol email --notification-endpoint you@example.com
+```
+
+Confirm the subscription from your inbox. For anything you want to wake up to, add SMS:
+
+```bash
+aws sns subscribe --topic-arn arn:aws:sns:ap-south-1:<ACCOUNT>:kite-momentum-alerts \
+  --protocol sms --notification-endpoint +91XXXXXXXXXX
+```
+
+---
+
+## 5. Alarms
+
+Set once:
+
+```bash
+TOPIC=arn:aws:sns:ap-south-1:<ACCOUNT>:kite-momentum-alerts
+NS=MomentumScanner
+DIM="Name=Environment,Value=prod"
+```
+
+### Tier 1 — act immediately
+
+**A filled position has no stop.** The single most expensive failure mode: a ₹1,00,000
+position with nothing protecting it.
+
+```bash
+aws cloudwatch put-metric-alarm \
+  --alarm-name momentum-unprotected-position \
+  --alarm-description "A filled position has no protective stop. Square it off by hand." \
+  --namespace $NS --metric-name UnprotectedPositions --dimensions $DIM \
+  --statistic Maximum --period 60 --evaluation-periods 1 \
+  --threshold 0 --comparison-operator GreaterThanThreshold \
+  --treat-missing-data notBreaching --alarm-actions $TOPIC
+```
+
+**Ticks are being dropped.** The strategy is now trading on incomplete data.
+
+```bash
+aws cloudwatch put-metric-alarm \
+  --alarm-name momentum-ticks-dropped \
+  --alarm-description "Tick queue overflowed; candles are incomplete" \
+  --namespace $NS --metric-name TicksDropped --dimensions $DIM \
+  --statistic Sum --period 300 --evaluation-periods 1 \
+  --threshold 0 --comparison-operator GreaterThanThreshold \
+  --treat-missing-data notBreaching --alarm-actions $TOPIC
+```
+
+**The aggregator stopped.** Covers a crash, a hung thread, and the process dying — in the
+last case the metric stops arriving entirely, which is why this one alarms on missing data.
+
+```bash
+aws cloudwatch put-metric-alarm \
+  --alarm-name momentum-aggregator-down \
+  --alarm-description "No heartbeat, or the aggregator is not running" \
+  --namespace $NS --metric-name AggregatorRunning --dimensions $DIM \
+  --statistic Minimum --period 300 --evaluation-periods 1 \
+  --threshold 1 --comparison-operator LessThanThreshold \
+  --treat-missing-data breaching --alarm-actions $TOPIC
+```
+
+**The feed went quiet during market hours.** Zero ticks with the socket up means the
+subscription is dead — silent and invisible without this.
+
+```bash
+aws cloudwatch put-metric-alarm \
+  --alarm-name momentum-feed-silent \
+  --alarm-description "Almost no ticks during market hours" \
+  --namespace $NS --metric-name TicksPerSecond --dimensions $DIM \
+  --statistic Average --period 300 --evaluation-periods 2 \
+  --threshold 1 --comparison-operator LessThanThreshold \
+  --treat-missing-data breaching --alarm-actions $TOPIC
+```
+
+> This one fires every evening unless you suppress it outside 09:15–15:30 IST (03:45–10:00
+> UTC). Either delete/recreate it on a schedule, or put it in a composite alarm gated on
+> `AggregatorRunning`. Simplest is an EventBridge rule calling `disable-alarm-actions` at
+> 15:35 IST and `enable-alarm-actions` at 09:15 IST.
+
+### Tier 2 — investigate today
+
+**Processing lag.** The leading indicator: by the time ticks are dropping you have already
+lost data, and this is what climbs first.
+
+```bash
+aws cloudwatch put-metric-alarm \
+  --alarm-name momentum-processing-lag \
+  --alarm-description "Aggregator falling behind the feed" \
+  --namespace $NS --metric-name ProcessingLagP99 --dimensions $DIM \
+  --statistic Maximum --period 300 --evaluation-periods 2 \
+  --threshold 250 --comparison-operator GreaterThanThreshold \
+  --treat-missing-data notBreaching --alarm-actions $TOPIC
+```
+
+**Windows closing late** — the strategy is acting on stale windows.
+
+```bash
+aws cloudwatch put-metric-alarm \
+  --alarm-name momentum-seal-delay \
+  --namespace $NS --metric-name SealDelayP99 --dimensions $DIM \
+  --statistic Maximum --period 300 --evaluation-periods 2 \
+  --threshold 1000 --comparison-operator GreaterThanThreshold \
+  --treat-missing-data notBreaching --alarm-actions $TOPIC
+```
+
+**Queue headroom shrinking** — early warning well before drops start.
+
+```bash
+aws cloudwatch put-metric-alarm \
+  --alarm-name momentum-queue-pressure \
+  --namespace $NS --metric-name QueuePeakUtilisation --dimensions $DIM \
+  --statistic Maximum --period 300 --evaluation-periods 1 \
+  --threshold 40 --comparison-operator GreaterThanThreshold \
+  --treat-missing-data notBreaching --alarm-actions $TOPIC
+```
+
+**Orders being rejected** — wrong product type, a banned stock, or no margin.
+
+```bash
+aws cloudwatch put-metric-alarm \
+  --alarm-name momentum-orders-rejected \
+  --namespace $NS --metric-name OrdersRejected --dimensions $DIM \
+  --statistic Sum --period 300 --evaluation-periods 1 \
+  --threshold 2 --comparison-operator GreaterThanThreshold \
+  --treat-missing-data notBreaching --alarm-actions $TOPIC
+```
+
+### Tier 3 — the one you hope never fires
+
+**Real orders enabled.** Not a fault, but you want to know the instant it is on — especially
+if you did not do it.
+
+```bash
+aws cloudwatch put-metric-alarm \
+  --alarm-name momentum-real-orders-live \
+  --alarm-description "Momentum is placing REAL orders" \
+  --namespace $NS --metric-name RealOrdersEnabled --dimensions $DIM \
+  --statistic Maximum --period 60 --evaluation-periods 1 \
+  --threshold 0 --comparison-operator GreaterThanThreshold \
+  --treat-missing-data notBreaching --alarm-actions $TOPIC
+```
+
+**Daily loss limit.** `NetPnl` is cumulative for the session, so `Minimum` catches the worst
+point reached.
+
+```bash
+aws cloudwatch put-metric-alarm \
+  --alarm-name momentum-daily-loss \
+  --alarm-description "Session net P&L below the daily limit" \
+  --namespace $NS --metric-name NetPnl --dimensions $DIM \
+  --statistic Minimum --period 300 --evaluation-periods 1 \
+  --threshold -10000 --comparison-operator LessThanThreshold \
+  --treat-missing-data notBreaching --alarm-actions $TOPIC
+```
+
+---
+
+## 6. Text alarms from the event log
+
+Some failures are better caught as words than numbers. Metric filters turn matching log
+lines into a metric you can alarm on the same way.
+
+```bash
+# "POSITION IS UNPROTECTED" — belt and braces alongside the numeric alarm above
+aws logs put-metric-filter \
+  --log-group-name /kite/momentum/events \
+  --filter-name unprotected-position \
+  --filter-pattern '"POSITION IS UNPROTECTED"' \
+  --metric-transformations \
+      metricName=UnprotectedPositionLog,metricNamespace=$NS,metricValue=1,defaultValue=0
+
+# The real/paper switch being flipped, from either direction
+aws logs put-metric-filter \
+  --log-group-name /kite/momentum/events \
+  --filter-name mode-switched \
+  --filter-pattern '"MODE     switched to"' \
+  --metric-transformations \
+      metricName=ModeSwitched,metricNamespace=$NS,metricValue=1,defaultValue=0
+
+# Stop could not be moved, so a trail silently stopped trailing
+aws logs put-metric-filter \
+  --log-group-name /kite/momentum/events \
+  --filter-name trail-failed \
+  --filter-pattern '"could not move stop"' \
+  --metric-transformations \
+      metricName=TrailFailed,metricNamespace=$NS,metricValue=1,defaultValue=0
+```
+
+Then alarm on those metric names exactly as in section 5.
+
+Useful for hand-searching in Logs Insights:
+
+```
+fields @timestamp, @message
+| filter @message like /POSITION IS UNPROTECTED|REJECTED|FAILED/
+| sort @timestamp desc
+| limit 50
+```
+
+---
+
+## 7. Dashboard
+
+```bash
+aws cloudwatch put-dashboard --dashboard-name momentum --dashboard-body '{
+  "widgets": [
+    {"type":"metric","width":12,"height":6,"properties":{
+      "title":"Processing lag (ms)","region":"ap-south-1","stat":"Maximum",
+      "metrics":[["MomentumScanner","ProcessingLagP50","Environment","prod"],
+                 [".","ProcessingLagP99",".","."],
+                 [".","ProcessingLagMax",".","."]]}},
+    {"type":"metric","width":12,"height":6,"properties":{
+      "title":"Ticks","region":"ap-south-1","stat":"Sum",
+      "metrics":[["MomentumScanner","TicksIngested","Environment","prod"],
+                 [".","TicksDropped",".","."],
+                 [".","LateTicksDropped",".","."]]}},
+    {"type":"metric","width":12,"height":6,"properties":{
+      "title":"Feed latency + seal delay (ms)","region":"ap-south-1","stat":"Maximum",
+      "metrics":[["MomentumScanner","FeedLatencyP99","Environment","prod"],
+                 [".","SealDelayP99",".","."]]}},
+    {"type":"metric","width":12,"height":6,"properties":{
+      "title":"Strategy","region":"ap-south-1","stat":"Sum",
+      "metrics":[["MomentumScanner","SignalsEmitted","Environment","prod"],
+                 [".","EntriesPlaced",".","."],
+                 [".","EntriesFilled",".","."],
+                 [".","OrdersRejected",".","."]]}},
+    {"type":"metric","width":24,"height":6,"properties":{
+      "title":"Positions and P&L","region":"ap-south-1","stat":"Maximum",
+      "metrics":[["MomentumScanner","OpenPositions","Environment","prod"],
+                 [".","PendingEntries",".","."],
+                 [".","NetPnl",".",".",{"yAxis":"right"}]]}}
+  ]}'
+```
+
+---
+
+## 8. Cost
+
+For one instance publishing one EMF line a minute during market hours:
+
+| Item | Volume | ≈ USD/month |
+|---|---|---|
+| Logs ingestion (metrics + events) | ~100 MB | $0.05 |
+| Logs storage, 30–90 days | ~300 MB | $0.01 |
+| Custom metrics from EMF | ~29 metrics × 1 dimension | **$8.70** |
+| Alarms | 10 standard | $1.00 |
+| Dashboard | 1 | free (first 3) |
+| **Total** | | **≈ $10 / ₹900 per month** |
+
+Custom metrics dominate at $0.30 each. To cut it, drop the metrics you will not alarm on —
+`SyntheticTimestamps`, `CandlesSealed`, `TrackedInstruments`, `ProcessingLagP50`,
+`FeedLatencyP50` are informational and cost the same as the ones that matter. Removing those
+five saves ~$1.50/month.
+
+Alternatively skip EMF entirely and use metric filters (section 6) against the plain
+heartbeat line — you pay only for the metrics you extract. Less structured, cheaper.
+
+---
+
+## 9. Verifying it works
+
+```bash
+# 1. The app is writing EMF, and it is valid JSON
+tail -1 /var/log/kite/momentum-metrics.json | jq .
+
+# 2. The agent is shipping it
+aws logs tail /kite/momentum/metrics --since 5m
+
+# 3. CloudWatch extracted the metrics
+aws cloudwatch list-metrics --namespace MomentumScanner
+
+# 4. A metric has datapoints
+aws cloudwatch get-metric-statistics \
+  --namespace MomentumScanner --metric-name TicksPerSecond \
+  --dimensions Name=Environment,Value=prod \
+  --start-time "$(date -u -d '1 hour ago' +%Y-%m-%dT%H:%M:%S)" \
+  --end-time "$(date -u +%Y-%m-%dT%H:%M:%S)" \
+  --period 300 --statistics Average
+
+# 5. Alarms exist and are not stuck in INSUFFICIENT_DATA
+aws cloudwatch describe-alarms --alarm-name-prefix momentum \
+  --query 'MetricAlarms[].{Name:AlarmName,State:StateValue}' --output table
+
+# 6. The pipe end to end
+aws sns publish --topic-arn $TOPIC --subject "test" --message "alerting works"
+```
+
+If step 3 returns nothing, the EMF line is malformed or the agent is not shipping it —
+CloudWatch stores an invalid EMF line as an ordinary log event and creates no metric,
+silently. Check step 1 first, then that the log group in step 2 is receiving anything.
+
+---
+
+## 10. The application-level alternative
+
+Everything above assumes files plus the agent. If you would rather the app called CloudWatch
+directly, `software.amazon.awssdk:cloudwatch` and a `PutMetricData` call in
+`MomentumMetricsPublisher.publish()` would do it — the data is already assembled there.
+
+I would not. It puts a network call and an SDK's retry behaviour inside a strategy process
+whose whole design is about not blocking, costs $0.01 per 1,000 calls on top of the same
+metric charges, and needs credentials in the app. The agent already runs on the box and
+already ships the logs. The only case for the SDK is if you are not on EC2/ECS at all.

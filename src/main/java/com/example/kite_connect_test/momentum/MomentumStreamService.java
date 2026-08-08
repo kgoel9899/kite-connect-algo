@@ -68,6 +68,7 @@ public class MomentumStreamService {
     private final MomentumAggregator aggregator;
     private final MomentumOrderExecutor orderExecutor;
     private final MomentumUniverseBuilder universeBuilder;
+    private final MomentumMetricsPublisher metricsPublisher;
     private final KiteConnect kiteConnect;
 
     private final AtomicBoolean started = new AtomicBoolean(false);
@@ -90,12 +91,14 @@ public class MomentumStreamService {
                                  MomentumAggregator aggregator,
                                  MomentumOrderExecutor orderExecutor,
                                  MomentumUniverseBuilder universeBuilder,
+                                 MomentumMetricsPublisher metricsPublisher,
                                  KiteConnect kiteConnect) {
         this.props = props;
         this.tickerManager = tickerManager;
         this.aggregator = aggregator;
         this.orderExecutor = orderExecutor;
         this.universeBuilder = universeBuilder;
+        this.metricsPublisher = metricsPublisher;
         this.kiteConnect = kiteConnect;
     }
 
@@ -346,7 +349,8 @@ public class MomentumStreamService {
         if (!aggregator.isRunning()) return;
         logger.info("Momentum aggregator: {}", aggregator.statsLine());
         logger.info("Momentum executor: {}", orderExecutor.statsLine());
-        // Log first, then clear: the line above describes the interval just ended.
+        // Emitted before the reset, so the percentiles describe the interval just ended.
+        metricsPublisher.publish();
         aggregator.rollMetricsWindow();
     }
 
