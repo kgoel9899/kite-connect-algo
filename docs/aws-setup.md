@@ -398,8 +398,10 @@ User=kite
 EnvironmentFile=/etc/kite/kite.env
 WorkingDirectory=/opt/kite
 ExecStart=/usr/bin/java \
-  -Xms512m -Xmx1200m \
+  -Xms512m -Xmx1000m \
   -XX:+UseSerialGC \
+  -XX:+ExitOnOutOfMemoryError \
+  -XX:+HeapDumpOnOutOfMemoryError -XX:HeapDumpPath=/var/log/kite \
   -DLOG_DIR=/var/log/kite \
   -Duser.timezone=Asia/Kolkata \
   -jar /opt/kite/app.jar
@@ -420,10 +422,24 @@ sudo systemctl status kite
 systemd reads `EnvironmentFile` as root before dropping to `User=kite`, which is what lets a
 `0600` root-owned secrets file work with an unprivileged service account.
 
-On the JVM flags: `-Xmx1200m` leaves room for the JVM's own overhead inside 2 GB.
-`UseSerialGC` is deliberate — on a 2-vCPU box with a ~600 MB heap, G1's background threads
-cost more than they return, and the serial collector's pauses at this heap size are well
-under the 50ms that would matter to window closing.
+On the JVM flags:
+
+**`-Xmx1000m`** keeps the heap ceiling *below* the point where the box runs out. Heap plus
+metaspace, thread stacks (three websocket readers, Tomcat's pool, the aggregator and
+executor) and Netty's direct buffers has to fit in 2 GB alongside the OS, and there is no
+swap. The app's real footprint is ~550 MB so this is never approached — but a ceiling above
+the cliff means that if the heap ever did climb there, the kernel would SIGKILL the JVM
+before it could GC its way out. Set the ceiling under the cliff instead.
+
+**`-XX:+ExitOnOutOfMemoryError`** turns the worst failure mode into an ordinary one. By
+default an `OutOfMemoryError` is thrown into whichever thread was allocating and the JVM
+carries on — so the aggregator thread can die while the process stays up, systemd sees a
+healthy service, the UI still responds, and ticks are silently no longer processed. Exiting
+instead means `Restart=on-failure` fires and you get a restart you can actually detect.
+
+**`UseSerialGC`** is deliberate — on a 2-vCPU box with a ~600 MB heap, G1's background
+threads cost more than they return, and the serial collector's pauses at this heap size are
+well under the 50 ms that would matter to window closing.
 
 ### What a restart actually costs
 
@@ -778,6 +794,26 @@ on the `.pem`, or SSH refuses to use it.
 sudo journalctl -u kite -n 100 --no-pager
 sudo cat /etc/kite/kite.env     # as root: are the credentials present and unquoted?
 ```
+
+**Did it restart while I was not looking?** Worth checking any day the numbers look odd —
+a restart mid-session resets the retirement set and the daily order cap, so the symptom is
+usually "it traded something twice" rather than an error.
+
+```bash
+# how many times systemd has restarted it this boot -- expect 0
+systemctl show kite -p NRestarts
+
+# when the current process actually started, vs when the machine booted
+systemctl show kite -p ExecMainStartTimestamp
+uptime -s
+
+# was it the OOM killer?
+sudo dmesg -T | grep -i "killed process"
+ls -la /var/log/kite/*.hprof     # a heap dump means OutOfMemoryError
+```
+
+`NRestarts` above zero mid-session is the one to act on: reconcile
+`GET /api/momentum/trades` against your Kite positions before letting it keep trading.
 
 **Websocket connects but no ticks** — the universe has not been built yet. Before 09:45 that
 is expected. After it:
