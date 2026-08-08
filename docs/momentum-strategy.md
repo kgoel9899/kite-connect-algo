@@ -580,9 +580,13 @@ never touches your account.
 Build and test:
 
 ```bash
-./mvnw test          # 61 tests
+./mvnw test
 ./mvnw -DskipTests package
 ```
+
+**Deploying to AWS:** [docs/aws-setup.md](aws-setup.md) is a from-zero runbook — instance,
+IAM, getting the API secret out of the repository, reaching the UI without exposing it,
+the daily Kite token, and starting/stopping around market hours.
 
 ---
 

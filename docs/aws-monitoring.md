@@ -5,6 +5,8 @@
 > Read [section 0](#0-do-you-actually-need-this) before enabling any of this.
 
 How to get the momentum scanner's logs and metrics into CloudWatch, and what to alarm on.
+For the instance itself — IAM, deployment, access, scheduling — see
+[aws-setup.md](aws-setup.md).
 
 Nothing here requires the AWS SDK in the application. The app writes files; the CloudWatch
 agent ships them; CloudWatch Logs turns the metrics file into metrics on ingestion. There is
