@@ -1,11 +1,63 @@
 # AWS Monitoring Setup
 
+> **CloudWatch is OFF by default and costs nothing until you turn it on.**
+> `momentum.metrics-enabled=false` ships disabled; `publish()` returns on its first line.
+> Read [section 0](#0-do-you-actually-need-this) before enabling any of this.
+
 How to get the momentum scanner's logs and metrics into CloudWatch, and what to alarm on.
 
 Nothing here requires the AWS SDK in the application. The app writes files; the CloudWatch
 agent ships them; CloudWatch Logs turns the metrics file into metrics on ingestion. There is
 no `PutMetricData` call, no credentials in the app, no network round trip on a strategy
 thread, and nothing that can fail and take the strategy with it.
+
+---
+
+## 0. Do you actually need this?
+
+CloudWatch costs roughly **₹240/month** for the full setup, which is a third of a
+market-hours-only infrastructure bill. That is worth it in some situations and a waste in
+others, so decide deliberately rather than by default.
+
+### What you already get for free
+
+All of this works with `metrics-enabled=false` and no AWS anything:
+
+| | Where |
+|---|---|
+| Latency percentiles, drop counts, queue headroom, verdicts | `GET /api/momentum/health` |
+| The same figures every 60 seconds | application log / stdout |
+| Full trade lifecycle | `logs/momentum-events.log` |
+| One row per closed trade with P&L and charges | `logs/momentum-trades.csv` |
+| Live trade book | `GET /api/momentum/trades` |
+
+The only thing CloudWatch adds is **someone telling you** rather than you having to look.
+
+### When it is worth paying for
+
+**In paper mode: no.** Nothing is at risk. An unprotected position is imaginary, a dead feed
+costs you some data, and you can check `/health` whenever you think of it. Skip it.
+
+**Running live: probably yes.** ₹240/month against a single unprotected ₹1,00,000 position
+is not a close call — that one alarm pays for years of the subscription the first time it
+fires. The others are cheaper insurance on the same bet.
+
+### Cheaper middle ground
+
+Custom metrics are $0.30 each per month, so the bill scales with how many you publish. If
+you want alerting without the full set, keep only the three that represent real money and
+delete the rest of the alarms:
+
+| Metric | Alarm | ₹/month |
+|---|---|---|
+| `UnprotectedPositions` | a filled position has no stop | 35 |
+| `TicksDropped` | trading on incomplete data | 35 |
+| `AggregatorRunning` | the process died | 35 |
+| **Total** | | **≈ ₹105** |
+
+For durable trade records without CloudWatch at all, a nightly `aws s3 sync` of
+`logs/*.csv` costs about **₹5/month** and is a better home for analysis data than a log
+group.
 
 ---
 
@@ -375,24 +427,32 @@ aws cloudwatch put-dashboard --dashboard-name momentum --dashboard-body '{
 
 ## 8. Cost
 
-For one instance publishing one EMF line a minute during market hours:
+Running the instance during market hours only (09:00-15:45, ~21 trading days = 142 hours):
 
-| Item | Volume | ≈ USD/month |
+| Item | Volume | ≈ ₹/month |
 |---|---|---|
-| Logs ingestion (metrics + events) | ~100 MB | $0.05 |
-| Logs storage, 30–90 days | ~300 MB | $0.01 |
-| Custom metrics from EMF | ~29 metrics × 1 dimension | **$8.70** |
-| Alarms | 10 standard | $1.00 |
-| Dashboard | 1 | free (first 3) |
-| **Total** | | **≈ $10 / ₹900 per month** |
+| Custom metrics from EMF | 29 metrics, prorated hourly | **150** |
+| Alarms | 10 standard, billed regardless of data | 88 |
+| Logs ingestion | ~70 MB | 5 |
+| Logs storage | ~200 MB | 2 |
+| Dashboard | 1 (first 3 free) | 0 |
+| **Total** | | **≈ ₹245** |
 
-Custom metrics dominate at $0.30 each. To cut it, drop the metrics you will not alarm on —
-`SyntheticTimestamps`, `CandlesSealed`, `TrackedInstruments`, `ProcessingLagP50`,
-`FeedLatencyP50` are informational and cost the same as the ones that matter. Removing those
-five saves ~$1.50/month.
+Custom metrics dominate at $0.30 each, so the bill is essentially "how many metrics did you
+publish". Levers, in order of effect:
 
-Alternatively skip EMF entirely and use metric filters (section 6) against the plain
-heartbeat line — you pay only for the metrics you extract. Less structured, cheaper.
+1. **Publish fewer metrics.** `SyntheticTimestamps`, `CandlesSealed`, `TrackedInstruments`,
+   `ProcessingLagP50` and `FeedLatencyP50` are informational and cost the same as the ones
+   you alarm on. Dropping those five saves ~₹130.
+2. **Keep only the alarms that represent money** — see [section 0](#0-do-you-actually-need-this)
+   for a ₹105 setup covering the three failures that matter.
+3. **Turn it off entirely** while in paper mode. It is off by default.
+
+Two billing details worth knowing. **Alarms are billed per alarm-month regardless of
+whether any data arrives**, so an alarm on a metric you stopped publishing still costs
+₹9/month. And **custom metrics are documented as prorated hourly**, which is why 142 hours
+of publishing costs ₹150 rather than the ₹770 a full month would — verify that on your
+first bill, because if it is not prorated the lever in point 1 matters a great deal more.
 
 ---
 

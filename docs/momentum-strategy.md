@@ -434,10 +434,14 @@ All three use dedicated logger names (`MOMENTUM_TRADES`, `MOMENTUM_EVENTS`,
 `MOMENTUM_METRICS`) with `additivity="false"`, so the CSV and the EMF lines never get
 interleaved into stdout where neither would be parseable.
 
-**Shipping to CloudWatch:** set `momentum.metrics-enabled=true` and follow
-[docs/aws-monitoring.md](aws-monitoring.md) — agent config, alarm definitions, a dashboard
-and the cost. Metrics reach CloudWatch through the log file, so there is still no AWS SDK
-in the application.
+**CloudWatch is off by default and costs nothing until enabled.** The EMF file is written
+only when `momentum.metrics-enabled=true`. Everything needed to judge the system is already
+available for free: `GET /api/momentum/health` for latency percentiles and drop counts, the
+60-second heartbeat in the application log, and the two files above. CloudWatch buys
+*alerting* -- being told rather than having to look -- for about ₹240/month. Not worth it in
+paper mode; likely worth it running live, where one unprotected position costs more than a
+year of it. See [docs/aws-monitoring.md](aws-monitoring.md), which opens with that decision
+and a ₹105 cut-down alternative.
 
 ### Event log
 
