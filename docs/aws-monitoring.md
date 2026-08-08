@@ -178,8 +178,12 @@ The instance role needs `CloudWatchAgentServerPolicy`.
 > record with it.
 
 Metrics appear under the `MomentumScanner` namespace within a minute or two of the first
-line. **They only exist once published** — you cannot create an alarm on a metric CloudWatch
-has never seen, so start the app before running section 5.
+line.
+
+**Publish before creating the alarms in section 5.** `put-metric-alarm` will happily accept
+a metric CloudWatch has never seen -- the alarm simply sits in `INSUFFICIENT_DATA` -- but the
+two alarms that use `treat-missing-data breaching` interpret "no data" as a fault and will
+page you the moment they are created. Confirm the metrics are arriving first.
 
 ---
 
