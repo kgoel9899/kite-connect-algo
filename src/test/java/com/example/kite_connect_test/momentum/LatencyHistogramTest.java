@@ -2,6 +2,7 @@ package com.example.kite_connect_test.momentum;
 
 import org.junit.jupiter.api.Test;
 
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -102,6 +103,70 @@ class LatencyHistogramTest {
         assertEquals(99L, s.get("maxMs"));
         assertEquals(0L, s.get("overSecond"));
         assertEquals(49.5, (Double) s.get("meanMs"), 0.01);
+    }
+
+    // ---- distribution export, for PutMetricData Values/Counts ---------------
+
+    @Test
+    void distributionCarriesOnlyNonEmptyBuckets() {
+        LatencyHistogram h = new LatencyHistogram("test");
+        h.record(1); h.record(1); h.record(1);
+        h.record(7);
+        h.record(200);
+
+        LatencyHistogram.Distribution d = h.distribution(150);
+        assertEquals(List.of(1.0, 7.0, 200.0), d.values());
+        assertEquals(List.of(3.0, 1.0, 1.0), d.counts(), "counts pair with values by index");
+    }
+
+    @Test
+    void anEmptyHistogramProducesAnEmptyDistribution() {
+        assertTrue(new LatencyHistogram("test").distribution(150).isEmpty(),
+                "nothing measured must send no datapoint, not a zero");
+    }
+
+    @Test
+    void overflowIsRepresentedByTheObservedMaximum() {
+        LatencyHistogram h = new LatencyHistogram("test");
+        h.record(5);
+        h.record(30_000);
+
+        LatencyHistogram.Distribution d = h.distribution(150);
+        assertEquals(List.of(5.0, 30_000.0), d.values(),
+                "the overflow bucket reports the real maximum, not the bucket index");
+    }
+
+    /** PutMetricData caps a Values/Counts datum at 150 entries. */
+    @Test
+    void aWideDistributionIsMergedDownToTheLimitWithoutLosingMass() {
+        LatencyHistogram h = new LatencyHistogram("test");
+        long expected = 0;
+        for (int i = 0; i < 1000; i++) {
+            h.record(i);
+            expected++;
+        }
+
+        LatencyHistogram.Distribution d = h.distribution(150);
+        assertTrue(d.values().size() <= 150, "must fit the API limit, got " + d.values().size());
+        assertEquals(d.values().size(), d.counts().size(), "arrays stay parallel");
+
+        double total = d.counts().stream().mapToDouble(Double::doubleValue).sum();
+        assertEquals(expected, total, 1e-9, "merging must preserve every observation");
+
+        // And the shape survives: values stay ordered and span the original range.
+        for (int i = 1; i < d.values().size(); i++) {
+            assertTrue(d.values().get(i) > d.values().get(i - 1), "values stay ascending");
+        }
+        assertTrue(d.values().get(d.values().size() - 1) > 900, "the tail is still represented");
+    }
+
+    @Test
+    void distributionIsUnaffectedByTheLimitWhenItAlreadyFits() {
+        LatencyHistogram h = new LatencyHistogram("test");
+        for (int i = 0; i < 10; i++) h.record(i);
+
+        assertEquals(10, h.distribution(150).values().size());
+        assertEquals(10, h.distribution(10).values().size(), "exactly at the limit is not merged");
     }
 
     /** Recorded from the websocket reader threads, so concurrent writes must not lose counts. */

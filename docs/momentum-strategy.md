@@ -211,19 +211,22 @@ switch directions log at WARN and are written into the trade log itself.
 
 | File | Lines | Purpose |
 |---|---|---|
-| `MomentumProperties` | 288 | Every tunable, bound from `momentum.*`. No recompile needed to change behaviour |
+| `MomentumProperties` | 336 | Every tunable, bound from `momentum.*`. No recompile needed to change behaviour |
 | `TickEvent` | 29 | Flat immutable copy of the fields needed off a tick. What the reader thread allocates |
 | `MomentumCandle` | 128 | One 15s window of one instrument: OHLC, volume, tick count, reliability flag |
 | `MomentumSignal` | 34 | A sealed window that passed every filter |
 | `MomentumTrade` | 201 | Full lifecycle of one trade — signal context, entry, stop, trail, exit, P&L |
-| `MomentumAggregator` | 492 | Ticks → candles → signals. Owns the candle state and the clock |
-| `MomentumOrderExecutor` | 1126 | Orders, stops, trailing, exits, the paper simulator, the real/paper switch |
+| `MomentumAggregator` | 662 | Ticks → candles → signals. Owns the candle state and the clock |
+| `MomentumOrderExecutor` | 1150 | Orders, stops, trailing, exits, the paper simulator, the real/paper switch |
 | `MomentumUniverseBuilder` | 196 | The price + spread screen, with rejections tallied by reason |
-| `MomentumStreamService` | 397 | Wiring and lifecycle: when to screen, when to arm, releasing instruments |
+| `MomentumStreamService` | 408 | Wiring and lifecycle: when to screen, when to arm, releasing instruments |
 | `MomentumCharges` | 70 | Zerodha's equity-intraday charges on a round trip |
-| `LatencyHistogram` | 137 | Millisecond latency distribution with percentiles |
+| `LatencyHistogram` | 179 | Millisecond latency distribution with percentiles, and the bucket export `PutMetricData` needs |
 | `MomentumTradeLog` | 221 | The two log streams and the CSV schema |
-| `MomentumController` | 133 | Read-only observability endpoints |
+| `MomentumMetricsPublisher` | 207 | Metrics as one CloudWatch EMF line per minute. `metrics-mode=EMF` |
+| `MomentumCloudWatchPublisher` | 241 | The same metrics via `PutMetricData`, latency as distributions. `metrics-mode=CLOUDWATCH` |
+| `MomentumAlerter` | 138 | Immediate SNS alert for an unprotected position. Always logs, never throws |
+| `MomentumController` | 147 | Read-only observability endpoints |
 
 ### Touched outside the package
 
@@ -238,7 +241,7 @@ switch directions log at WARN and are written into the trade log itself.
 | `resources/logback-spring.xml` | The two rolling file appenders |
 | `service/NiftyStrategyService` | `onLtpUpdate()` early-returns when there is nothing to check |
 
-### Tests (1289 lines)
+### Tests (87 tests, 1569 lines)
 
 | File | Covers |
 |---|---|
@@ -247,7 +250,10 @@ switch directions log at WARN and are written into the trade log itself.
 | `MomentumOrderExecutorTest` | Tick rounding, fill/reject/cancel/partial handling, signed P&L |
 | `MomentumPaperModeTest` | Defaults off, switch behaviour, slippage direction, simulated lifecycle |
 | `MomentumUniverseBuilderTest` | Price band, spread boundary, one-sided depth, crossed book |
-| `LatencyHistogramTest` | Percentiles, overflow, clamping, reset, concurrent writers |
+| `MomentumChargesTest` | Brokerage, STT, stamp duty and GST against worked examples |
+| `LatencyHistogramTest` | Percentiles, overflow, clamping, reset, concurrent writers, distribution export |
+| `MomentumMetricsPublisherTest` | The EMF envelope against the spec — a malformed line creates no metric and says nothing |
+| `MomentumAlerterTest` | Never throws, always logs, safe under concurrent callers |
 
 ---
 
@@ -411,14 +417,24 @@ All in `application.properties`.
 | `ticker.max-tokens-per-connection` | `1500` | Kite's hard limit is 3000 |
 | `ticker.max-connections` | `3` | Kite's hard limit per API key |
 
+### Metrics and alerting
+
+| Property | Default | Meaning |
+|---|---|---|
+| `momentum.metrics-mode` | `OFF` | `OFF` \| `EMF` (file + agent) \| `CLOUDWATCH` (`PutMetricData`) |
+| `momentum.metrics-namespace` | `MomentumScanner` | CloudWatch namespace |
+| `momentum.metrics-environment` | `prod` | The `Environment` dimension. Use `paper` to keep the two apart |
+| `momentum.aws-region` | *(empty)* | Blank uses the SDK default chain — on EC2, the instance's own region |
+| `momentum.alert-topic-arn` | *(empty)* | SNS topic for immediate alerts. Blank ⇒ log only |
+| `momentum.alert-cooldown-seconds` | `900` | Per-key suppression, so a stuck fault cannot flood you |
+
 ---
 
 ## 8. Logging
 
-**Java app only — no AWS SDK, no CloudWatch calls, no extra dependency.** Putting an SDK
-call per event in the order path adds a network round trip, costs per GB ingested, and makes
-ad-hoc analysis harder than reading a local CSV. If you want these centralised, the
-CloudWatch agent can ship the files with **zero code change**.
+**Trade logging is local files only — no AWS call anywhere in the order path.** Putting an
+SDK call per event there adds a network round trip to a latency-sensitive path, costs per GB
+ingested, and makes ad-hoc analysis harder than reading a local CSV.
 
 | Destination | Contents | Rotation |
 |---|---|---|
@@ -434,14 +450,34 @@ All three use dedicated logger names (`MOMENTUM_TRADES`, `MOMENTUM_EVENTS`,
 `MOMENTUM_METRICS`) with `additivity="false"`, so the CSV and the EMF lines never get
 interleaved into stdout where neither would be parseable.
 
-**CloudWatch is off by default and costs nothing until enabled.** The EMF file is written
-only when `momentum.metrics-enabled=true`. Everything needed to judge the system is already
-available for free: `GET /api/momentum/health` for latency percentiles and drop counts, the
-60-second heartbeat in the application log, and the two files above. CloudWatch buys
-*alerting* -- being told rather than having to look -- for about ₹240/month. Not worth it in
-paper mode; likely worth it running live, where one unprotected position costs more than a
-year of it. See [docs/aws-monitoring.md](aws-monitoring.md), which opens with that decision
-and a ₹105 cut-down alternative.
+### Metrics to CloudWatch — off by default
+
+`momentum.metrics-mode` selects one of three, and it ships as `OFF`:
+
+| Mode | What happens | Cost |
+|---|---|---|
+| `OFF` | nothing emitted, nothing called | nil |
+| `EMF` | writes `momentum-metrics.json`; the CloudWatch agent ships it and CloudWatch turns it into metrics on ingestion. Still no AWS call from this process. | ~₹245/mo |
+| `CLOUDWATCH` | `MomentumCloudWatchPublisher` calls `PutMetricData` directly. No agent needed, and latency goes as a full distribution so CloudWatch computes percentiles at query time. | ~₹220/mo |
+
+The AWS SDK is present either way — DynamoDB already depends on it — so `CLOUDWATCH` costs
+nothing in dependencies, only in AWS charges. Its call is handed to a dedicated thread with a
+two-deep queue that discards rather than blocks, so a slow CloudWatch can never stall the
+60-second heartbeat, and a client that cannot be built disables metrics for the run rather
+than logging the same failure every minute.
+
+**Everything needed to judge the system is already free**: `GET /api/momentum/health` for
+latency percentiles and drop counts, the 60-second heartbeat in the application log, and the
+two files above. CloudWatch buys *alerting* — being told rather than having to look. Not
+worth it in paper mode; likely worth it running live, where one unprotected position costs
+more than a year of it. See [docs/aws-monitoring.md](aws-monitoring.md), which opens with
+that decision and a ₹105 cut-down alternative.
+
+`momentum.alert-topic-arn` is separate and also blank by default. When set, `MomentumAlerter`
+publishes to SNS the moment a filled position is left without a working stop — the one
+failure where waiting a minute for an alarm to evaluate is too long. It always logs at ERROR
+whether or not SNS is configured, never throws (it runs on the order-update thread), and
+applies a 15-minute per-key cooldown so a persistent fault cannot become a flood.
 
 ### Event log
 

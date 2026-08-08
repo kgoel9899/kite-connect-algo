@@ -21,7 +21,7 @@ class MomentumPaperModeTest {
         props.setPaperSlippagePercent(0.05);
         // kiteConnect is null on purpose: any attempt to place a real order would throw,
         // so these tests fail loudly if the paper path ever reaches the broker.
-        executor = new MomentumOrderExecutor(props, null, null, new MomentumAggregator(props));
+        executor = new MomentumOrderExecutor(props, null, null, new MomentumAggregator(props), new MomentumAlerter(props));
     }
 
     @Test

@@ -67,7 +67,7 @@ public class MomentumMetricsPublisher {
      * percentiles describe the interval just ended.
      */
     public void publish() {
-        if (!props.isMetricsEnabled()) return;
+        if (props.getMetricsMode() != MomentumProperties.MetricsMode.EMF) return;
         try {
             Map<String, Object> health = aggregator.health();
             Map<String, Object> agg = aggregator.stats();

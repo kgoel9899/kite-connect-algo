@@ -22,20 +22,41 @@ public class MomentumProperties {
     // ---- CloudWatch metrics -------------------------------------------------
 
     /**
-     * Emit a CloudWatch Embedded Metric Format line on every heartbeat.
+     * How, if at all, metrics reach CloudWatch. OFF by default: nothing is emitted and
+     * nothing is charged.
      *
-     * EMF is a plain log line in a documented JSON shape; CloudWatch Logs turns it into
-     * metrics on ingestion. That keeps the AWS SDK, its credentials and a network round
-     * trip out of this application entirely -- the agent that is already shipping the logs
-     * does the work. Off by default because the line is noise anywhere but AWS.
+     * <ul>
+     *   <li>{@code EMF} writes a JSON line per heartbeat to its own log file and relies on
+     *       the CloudWatch agent to ship it. No API call from this process at all, and the
+     *       file is still readable if CloudWatch is not in the picture.</li>
+     *   <li>{@code CLOUDWATCH} calls PutMetricData directly. Needs no agent, and sends the
+     *       latency histograms as full distributions so CloudWatch computes the percentiles
+     *       itself -- an alarm can then move from p99 to p99.9 without a code change.</li>
+     * </ul>
      */
-    private boolean metricsEnabled = false;
+    private MetricsMode metricsMode = MetricsMode.OFF;
 
     /** CloudWatch namespace the metrics appear under. */
     private String metricsNamespace = "MomentumScanner";
 
     /** Value of the Environment dimension, so paper and live boxes alarm separately. */
     private String metricsEnvironment = "prod";
+
+    /**
+     * Region for the CloudWatch and SNS clients. Blank uses the SDK's default chain, which
+     * on EC2 resolves to the instance's own region.
+     */
+    private String awsRegion = "";
+
+    /**
+     * SNS topic for immediate alerts on the failures that cannot wait for a CloudWatch
+     * alarm to evaluate -- principally a filled position left without a stop. Blank
+     * disables it. Independent of metricsMode: alerting is useful even with metrics off.
+     */
+    private String alertTopicArn = "";
+
+    /** Suppress a repeat of the same alert for this long, so one fault cannot spam. */
+    private long alertCooldownSeconds = 900;
 
     /**
      * Clock time (HH:mm, IST) at which the universe is screened and subscribed. Starting
@@ -290,6 +311,15 @@ public class MomentumProperties {
 
     /** Tokens handed to the ticker per subscribe call. Kite rejects oversized frames. */
     private int subscribeBatchSize = 250;
+
+    public enum MetricsMode {
+        /** Nothing emitted, nothing charged. */
+        OFF,
+        /** A log line the CloudWatch agent ships; no API call from this process. */
+        EMF,
+        /** Direct PutMetricData from this process. */
+        CLOUDWATCH
+    }
 
     public enum MoveBasis {
         /** (close - open) / open. The move that actually persisted to the end of the candle. */

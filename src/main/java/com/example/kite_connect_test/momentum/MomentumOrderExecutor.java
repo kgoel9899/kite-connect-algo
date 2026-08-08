@@ -73,6 +73,7 @@ public class MomentumOrderExecutor implements TickListener {
     private final KiteConnect kiteConnect;
     private final TickerManager tickerManager;
     private final MomentumAggregator aggregator;
+    private final MomentumAlerter alerter;
 
     private BlockingQueue<MomentumSignal> queue;
     private Thread worker;
@@ -144,11 +145,13 @@ public class MomentumOrderExecutor implements TickListener {
     public record SymbolRef(String exchange, String tradingSymbol, double tickSize) { }
 
     public MomentumOrderExecutor(MomentumProperties props, KiteConnect kiteConnect,
-                                 TickerManager tickerManager, MomentumAggregator aggregator) {
+                                 TickerManager tickerManager, MomentumAggregator aggregator,
+                                 MomentumAlerter alerter) {
         this.props = props;
         this.kiteConnect = kiteConnect;
         this.tickerManager = tickerManager;
         this.aggregator = aggregator;
+        this.alerter = alerter;
     }
 
     /**
@@ -552,6 +555,7 @@ public class MomentumOrderExecutor implements TickListener {
                     MomentumTradeLog.stopFailed(trade, attempt,
                             "giving up after " + attempt + " attempts; it will be squared off at "
                                     + props.getSquareOffTime());
+                    alertUnprotected(trade, "Kite rejected " + attempt + " stop placements");
                 }
                 continue;
             }
@@ -778,6 +782,25 @@ public class MomentumOrderExecutor implements TickListener {
         tokensToRelease.offer(token);
     }
 
+    /**
+     * The one failure that cannot wait for a CloudWatch alarm to evaluate: a filled
+     * position with nothing protecting it. Alerting goes out immediately; the metric and
+     * the log line still happen so the alarm and the record both stand.
+     */
+    private void alertUnprotected(MomentumTrade trade, String reason) {
+        if (alerter == null) return;
+        alerter.alert(
+                "unprotected:" + trade.getTradingSymbol(),
+                "UNPROTECTED POSITION: " + trade.getTradingSymbol(),
+                trade.getTradingSymbol() + " " + (trade.isBuy() ? "LONG" : "SHORT")
+                        + " x" + trade.getFilledQuantity() + " filled at " + trade.getEntryPrice()
+                        + " (about " + Math.round(trade.entryValue()) + ") has NO stop order.\n"
+                        + "Reason: " + reason + "\n"
+                        + "Trade " + trade.getTradeId() + ", entry order " + trade.getEntryOrderId()
+                        + ".\nSquare it off by hand, or it rides until "
+                        + props.getSquareOffTime() + ".");
+    }
+
     /** Drops finished instruments from the feed. Executor thread only. */
     private void releaseFinishedTokens() {
         Long token;
@@ -840,6 +863,7 @@ public class MomentumOrderExecutor implements TickListener {
                     unprotected.increment();
                     MomentumTradeLog.stopFailed(trade, trade.recordStopAttempt(),
                             "exchange rejected the stop: " + order.statusMessage);
+                    alertUnprotected(trade, "exchange rejected the stop: " + order.statusMessage);
                 }
             }
             case "CANCELLED" -> {

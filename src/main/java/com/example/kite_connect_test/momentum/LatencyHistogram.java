@@ -1,6 +1,8 @@
 package com.example.kite_connect_test.momentum;
 
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicLongArray;
@@ -89,6 +91,62 @@ public final class LatencyHistogram {
         count.reset();
         sum.reset();
         max.set(0);
+    }
+
+    /**
+     * The distribution as parallel value/count arrays.
+     *
+     * This is what {@code PutMetricData} accepts in its Values and Counts form, and it is
+     * strictly better than shipping precomputed percentiles: CloudWatch keeps the shape and
+     * computes any percentile at query time, so an alarm can be moved from p99 to p99.9
+     * without touching this application. The API caps it at 150 values per metric.
+     *
+     * Only non-empty buckets are emitted, which for a latency distribution is usually a
+     * handful. If there are more than {@code maxValues}, adjacent buckets are merged into
+     * that many contiguous groups, each reported at its count-weighted mean.
+     */
+    public record Distribution(List<Double> values, List<Double> counts) {
+        public boolean isEmpty() {
+            return values.isEmpty();
+        }
+    }
+
+    public Distribution distribution(int maxValues) {
+        List<Double> values = new ArrayList<>();
+        List<Double> counts = new ArrayList<>();
+        for (int i = 0; i <= OVERFLOW; i++) {
+            long c = buckets.get(i);
+            if (c == 0) continue;
+            // The overflow bucket has no exact value; the observed maximum is the honest
+            // representative for everything that landed beyond the last bucket.
+            values.add(i == OVERFLOW ? (double) max.get() : (double) i);
+            counts.add((double) c);
+        }
+        if (values.size() <= maxValues || maxValues < 1) {
+            return new Distribution(values, counts);
+        }
+        return merge(values, counts, maxValues);
+    }
+
+    /** Collapses the distribution into {@code target} contiguous groups, preserving mass. */
+    private static Distribution merge(List<Double> values, List<Double> counts, int target) {
+        List<Double> mergedValues = new ArrayList<>(target);
+        List<Double> mergedCounts = new ArrayList<>(target);
+        int n = values.size();
+        for (int g = 0; g < target; g++) {
+            int from = (int) ((long) g * n / target);
+            int to = (int) ((long) (g + 1) * n / target);
+            if (from >= to) continue;
+            double weighted = 0, total = 0;
+            for (int i = from; i < to; i++) {
+                weighted += values.get(i) * counts.get(i);
+                total += counts.get(i);
+            }
+            if (total == 0) continue;
+            mergedValues.add(Math.round(weighted / total * 100.0) / 100.0);
+            mergedCounts.add(total);
+        }
+        return new Distribution(mergedValues, mergedCounts);
     }
 
     public Map<String, Object> snapshot() {

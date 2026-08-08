@@ -18,7 +18,7 @@ class MomentumOrderExecutorTest {
         props = new MomentumProperties();
         // Only the pure helpers and the fill-handling path are driven here; placing needs
         // a live Kite session.
-        executor = new MomentumOrderExecutor(props, null, null, new MomentumAggregator(props));
+        executor = new MomentumOrderExecutor(props, null, null, new MomentumAggregator(props), new MomentumAlerter(props));
     }
 
     private static MomentumSignal signal(boolean up, double high, double low) {

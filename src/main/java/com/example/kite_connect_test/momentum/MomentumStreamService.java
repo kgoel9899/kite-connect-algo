@@ -69,6 +69,7 @@ public class MomentumStreamService {
     private final MomentumOrderExecutor orderExecutor;
     private final MomentumUniverseBuilder universeBuilder;
     private final MomentumMetricsPublisher metricsPublisher;
+    private final MomentumCloudWatchPublisher cloudWatchPublisher;
     private final KiteConnect kiteConnect;
 
     private final AtomicBoolean started = new AtomicBoolean(false);
@@ -92,6 +93,7 @@ public class MomentumStreamService {
                                  MomentumOrderExecutor orderExecutor,
                                  MomentumUniverseBuilder universeBuilder,
                                  MomentumMetricsPublisher metricsPublisher,
+                                 MomentumCloudWatchPublisher cloudWatchPublisher,
                                  KiteConnect kiteConnect) {
         this.props = props;
         this.tickerManager = tickerManager;
@@ -99,6 +101,7 @@ public class MomentumStreamService {
         this.orderExecutor = orderExecutor;
         this.universeBuilder = universeBuilder;
         this.metricsPublisher = metricsPublisher;
+        this.cloudWatchPublisher = cloudWatchPublisher;
         this.kiteConnect = kiteConnect;
     }
 
@@ -349,8 +352,10 @@ public class MomentumStreamService {
         if (!aggregator.isRunning()) return;
         logger.info("Momentum aggregator: {}", aggregator.statsLine());
         logger.info("Momentum executor: {}", orderExecutor.statsLine());
-        // Emitted before the reset, so the percentiles describe the interval just ended.
+        // Both are emitted before the reset, so they describe the interval just ended.
+        // Each returns immediately unless its transport is the configured one.
         metricsPublisher.publish();
+        cloudWatchPublisher.publish();
         aggregator.rollMetricsWindow();
     }
 

@@ -176,6 +176,15 @@ public class MomentumAggregator {
         forgetRequests.offer(instrumentToken);
     }
 
+    /**
+     * The rolling histograms, for transports that can carry a whole distribution rather
+     * than precomputed percentiles. Reset by {@link #rollMetricsWindow()} after each
+     * heartbeat, so a reader sees the interval just ended.
+     */
+    public LatencyHistogram processingLagRolling() { return processingLagRolling; }
+    public LatencyHistogram feedLatencyRolling()   { return feedLatencyRolling; }
+    public LatencyHistogram sealDelayRolling()     { return sealDelayRolling; }
+
     /** Start of a new session: everything retired yesterday is tradeable again. */
     public void clearRetired() {
         retired.clear();

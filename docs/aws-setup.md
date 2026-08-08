@@ -523,11 +523,21 @@ CloudWatch is **off by default and costs nothing** until switched on. Read
 it is not worth the ~₹240/month, and there is a ~₹105 cut-down covering only the failures
 that represent real money.
 
-When you do want it, the order matters:
+There are two routes, chosen with `momentum.metrics-mode`. **`EMF`** writes a file the
+CloudWatch agent ships — no AWS call from the app, and the steps below are that route.
+**`CLOUDWATCH`** has the app call `PutMetricData` itself: no agent, no file, and latency
+arrives as a full distribution so percentiles are chosen at query time instead of at publish
+time. If you take that route the whole table collapses to two steps — set
+`momentum.metrics-mode=CLOUDWATCH` and `momentum.aws-region`, restart — then pick up at step
+8 for the topic and alarms. No IAM change is needed: `CloudWatchAgentServerPolicy`, attached
+in §4, already grants `cloudwatch:PutMetricData`. See
+[aws-monitoring.md §10](aws-monitoring.md#10-the-putmetricdata-path).
+
+For the `EMF` route the order matters:
 
 | # | Step | Verify with |
 |---|---|---|
-| 1 | `momentum.metrics-enabled=true`, set namespace and environment | — |
+| 1 | `momentum.metrics-mode=EMF`, set namespace and environment | — |
 | 2 | Confirm `LOG_DIR` is `/var/log/kite` (already set in the unit) | — |
 | 3 | Restart, confirm the EMF line is valid JSON | `tail -1 /var/log/kite/momentum-metrics.json \| jq .` |
 | 4 | Instance role already has `CloudWatchAgentServerPolicy` from §4 | — |
@@ -559,6 +569,18 @@ aws cloudwatch enable-alarm-actions --alarm-names $ALARMS
 ```
 
 The scheduler role created in §11 already has the CloudWatch permissions for this.
+
+**Optionally, immediate alerts.** An alarm takes about a minute to evaluate. For a filled
+position whose stop could not be placed that is a minute of unprotected ₹1,00,000 exposure,
+so the app can publish to SNS directly from that code path:
+
+```properties
+momentum.alert-topic-arn=arn:aws:sns:ap-south-1:<ACCOUNT>:kite-momentum-alerts
+```
+
+Add `sns:Publish` on that topic to the instance role. It is the same topic as step 8, so the
+existing subscription receives both. Blank — the default — logs the alert at ERROR and sends
+nothing. Details in [aws-monitoring.md §11](aws-monitoring.md#11-immediate-alerts-from-the-app).
 
 ---
 

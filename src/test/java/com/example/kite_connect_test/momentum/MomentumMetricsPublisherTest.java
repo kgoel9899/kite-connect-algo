@@ -33,12 +33,12 @@ class MomentumMetricsPublisherTest {
     @BeforeEach
     void setUp() {
         props = new MomentumProperties();
-        props.setMetricsEnabled(true);
+        props.setMetricsMode(MomentumProperties.MetricsMode.EMF);
         props.setMetricsNamespace("TestNamespace");
         props.setMetricsEnvironment("test-env");
 
         aggregator = new MomentumAggregator(props);
-        MomentumOrderExecutor executor = new MomentumOrderExecutor(props, null, null, aggregator);
+        MomentumOrderExecutor executor = new MomentumOrderExecutor(props, null, null, aggregator, new MomentumAlerter(props));
         publisher = new MomentumMetricsPublisher(props, aggregator, executor);
 
         metricsLogger = (ch.qos.logback.classic.Logger) LoggerFactory.getLogger("MOMENTUM_METRICS");
@@ -61,11 +61,11 @@ class MomentumMetricsPublisherTest {
     }
 
     @Test
-    void emitsNothingWhenDisabled() {
-        props.setMetricsEnabled(false);
+    void emitsNothingWhenTheModeIsOff() {
+        props.setMetricsMode(MomentumProperties.MetricsMode.OFF);
         appender.list.clear();
         publisher.publish();
-        assertTrue(appender.list.isEmpty(), "must be silent off AWS");
+        assertTrue(appender.list.isEmpty(), "must be silent when the mode is OFF");
     }
 
     @Test
