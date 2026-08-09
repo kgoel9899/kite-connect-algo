@@ -98,6 +98,54 @@
     </div>
 </div>
 
+<!-- Gap Screener -->
+<div class="container mt-20">
+    <div class="panel flex-2">
+        <h2>Gap Screener &mdash; NSE</h2>
+        <p class="hint">
+            Stocks that left an unfilled gap in the last year and have come back to it.
+            <b>FILLING</b> means price is inside the gap band right now; <b>APPROACHING</b>
+            means it is within the configured distance of the near edge.
+        </p>
+
+        <div class="screener-controls">
+            <button id="gapScanBtn" onclick="startGapScan()">Run scan</button>
+            <button id="gapCancelBtn" onclick="cancelGapScan()" disabled>Cancel</button>
+            <label>Show:
+                <select id="gapFilter" onchange="renderGapResults()">
+                    <option value="">All</option>
+                    <option value="FILLING">Filling only</option>
+                    <option value="APPROACHING">Approaching only</option>
+                </select>
+            </label>
+            <span id="gapScanStatus" class="hint">Not run yet</span>
+        </div>
+
+        <div class="progress-track"><div id="gapProgressBar" class="progress-fill"></div></div>
+
+        <div class="table-scroll">
+            <table id="gapResults">
+                <thead>
+                <tr>
+                    <th>Symbol</th>
+                    <th>Status</th>
+                    <th>Dir</th>
+                    <th>Gap date</th>
+                    <th>Age</th>
+                    <th>Gap band</th>
+                    <th>Gap %</th>
+                    <th>Last</th>
+                    <th>Distance</th>
+                    <th>Filled</th>
+                    <th>Open gaps</th>
+                </tr>
+                </thead>
+                <tbody></tbody>
+            </table>
+        </div>
+    </div>
+</div>
+
 <!-- Trade History -->
 <div class="container mt-20">
     <div class="panel flex-2">

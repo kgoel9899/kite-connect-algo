@@ -779,3 +779,131 @@ function setAccessToken() {
 checkAuth();
 onIndexChange();
 connectWebSocket();
+// ---------------------------------------------------------------------------
+// Gap screener
+//
+// A full NSE scan is ~2000 sequential Kite historical calls at 3/second, so it
+// runs in the background on the server and this polls it. Results are held
+// client-side after each poll so the status filter re-renders without refetching.
+// ---------------------------------------------------------------------------
+
+let gapPollTimer = null;
+let gapRows = [];
+
+function startGapScan() {
+  const btn = document.getElementById("gapScanBtn");
+  btn.disabled = true;
+
+  fetch('/api/screener/gaps/scan', { method: 'POST' })
+    .then(res => res.json().then(body => {
+      if (!res.ok) {
+        // 409 means one is already running, which is worth watching rather than erroring.
+        if (res.status !== 409) alert("Could not start scan: " + (body.status?.message || ''));
+      }
+      pollGapScan();
+    }))
+    .catch(err => {
+      alert("Error starting scan: " + err);
+      btn.disabled = false;
+    });
+}
+
+function cancelGapScan() {
+  fetch('/api/screener/gaps/cancel', { method: 'POST' })
+    .then(() => pollGapScan())
+    .catch(err => alert("Error cancelling: " + err));
+}
+
+function pollGapScan() {
+  if (gapPollTimer) clearTimeout(gapPollTimer);
+
+  fetch('/api/screener/gaps/status')
+    .then(res => res.json())
+    .then(s => {
+      renderGapStatus(s);
+      if (s.state === 'RUNNING') {
+        gapPollTimer = setTimeout(pollGapScan, 2000);
+      } else {
+        loadGapResults();
+      }
+    })
+    .catch(() => {
+      document.getElementById("gapScanStatus").textContent = "Status unavailable";
+      document.getElementById("gapScanBtn").disabled = false;
+    });
+}
+
+function renderGapStatus(s) {
+  const running = s.state === 'RUNNING';
+  document.getElementById("gapScanBtn").disabled = running;
+  document.getElementById("gapCancelBtn").disabled = !running;
+
+  const pct = s.progressPercent || 0;
+  document.getElementById("gapProgressBar").style.width = pct + "%";
+
+  let text;
+  if (running) {
+    text = `Scanning ${s.scanned}/${s.total} (${pct}%)`;
+    if (s.lastSymbol) text += ` — ${s.lastSymbol}`;
+    if (s.etaSeconds != null) text += ` — about ${Math.ceil(s.etaSeconds / 60)} min left`;
+  } else {
+    text = `${s.state}: ${s.message || ''}`;
+    if (s.finishedAt) text += ` (${s.finishedAt})`;
+  }
+  if (s.failed > 0) text += ` — ${s.failed} without history`;
+
+  const el = document.getElementById("gapScanStatus");
+  el.textContent = text;
+  el.className = "hint" + (s.state === 'FAILED' ? " status-bad" : "");
+}
+
+function loadGapResults() {
+  fetch('/api/screener/gaps')
+    .then(res => res.json())
+    .then(body => {
+      gapRows = body.results || [];
+      renderGapResults();
+    })
+    .catch(() => { gapRows = []; renderGapResults(); });
+}
+
+function renderGapResults() {
+  const filter = document.getElementById("gapFilter").value;
+  const tbody = document.querySelector("#gapResults tbody");
+  tbody.innerHTML = "";
+
+  const rows = filter ? gapRows.filter(r => r.status === filter) : gapRows;
+
+  if (rows.length === 0) {
+    const tr = document.createElement("tr");
+    const td = document.createElement("td");
+    td.colSpan = 11;
+    td.className = "hint";
+    td.textContent = gapRows.length === 0
+      ? "No results. Run a scan — it takes around 12 minutes for the full NSE list."
+      : "Nothing matches this filter.";
+    tr.appendChild(td);
+    tbody.appendChild(tr);
+    return;
+  }
+
+  rows.forEach(r => {
+    const tr = document.createElement("tr");
+    tr.innerHTML = `
+      <td><b>${r.symbol}</b></td>
+      <td><span class="tag ${r.status === 'FILLING' ? 'tag-filling' : 'tag-approaching'}">${r.status}</span></td>
+      <td class="${r.direction === 'UP' ? 'dir-up' : 'dir-down'}">${r.direction}</td>
+      <td>${r.gapDate}</td>
+      <td>${r.ageDays}d</td>
+      <td>${r.gapBottom} – ${r.gapTop}</td>
+      <td>${r.gapPercent}%</td>
+      <td>${r.lastClose}</td>
+      <td>${r.distancePercent > 0 ? '+' : ''}${r.distancePercent}%</td>
+      <td>${r.fillPercent}%</td>
+      <td>${r.openGapCount}</td>`;
+    tbody.appendChild(tr);
+  });
+}
+
+// Pick up a scan already running on the server, and any results from an earlier one.
+pollGapScan();

@@ -248,3 +248,80 @@ button:disabled {
     margin-left: 6px;
     min-width: 36px;
 }
+
+/* ---- gap screener ---- */
+
+.hint {
+    color: #666;
+    font-size: 0.85em;
+}
+
+.screener-controls {
+    display: flex;
+    gap: 12px;
+    align-items: center;
+    flex-wrap: wrap;
+    margin-bottom: 10px;
+}
+
+.progress-track {
+    height: 6px;
+    background: #eee;
+    border-radius: 3px;
+    overflow: hidden;
+    margin-bottom: 12px;
+}
+
+.progress-fill {
+    height: 100%;
+    width: 0;
+    background: #4a90d9;
+    transition: width 0.4s ease;
+}
+
+/* The full NSE list can return a few hundred rows; keep the page navigable. */
+.table-scroll {
+    max-height: 460px;
+    overflow-y: auto;
+}
+
+#gapResults {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 0.9em;
+}
+
+#gapResults th, #gapResults td {
+    padding: 6px 8px;
+    border-bottom: 1px solid #eee;
+    text-align: left;
+    white-space: nowrap;
+}
+
+#gapResults thead th {
+    position: sticky;
+    top: 0;
+    background: #fafafa;
+}
+
+.tag {
+    padding: 2px 7px;
+    border-radius: 10px;
+    font-size: 0.8em;
+    font-weight: bold;
+}
+
+/* Filling is the live one -- price is in the band now. */
+.tag-filling {
+    background: #d8f0d8;
+    color: #1d6b1d;
+}
+
+.tag-approaching {
+    background: #fdf0d0;
+    color: #8a6100;
+}
+
+.dir-up { color: #1d6b1d; }
+.dir-down { color: #a32020; }
+.status-bad { color: #a32020; font-weight: bold; }
