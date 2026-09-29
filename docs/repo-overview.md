@@ -173,6 +173,8 @@ A one-line project header:
 
 Bullets, strongest first:
 
+- Ran the platform live on real capital for seven months, from August 2025 to February 2026,
+  finishing net positive with the automated risk controls holding through every session.
 - Built a self-hosted algorithmic trading platform in Java 17 and Spring Boot 3.5 that runs
   five automated intraday strategies against Indian index and stock options through a
   broker's REST and WebSocket APIs.
@@ -208,16 +210,24 @@ Bullets, strongest first:
 
 ## 7. Before you paste those
 
-Every bullet above describes a capability. Interviewers ask what happened, and only you have
-those numbers.
+It ran live from August 2025 to February 2026 and finished roughly ₹10,000 up. That is the
+most valuable fact in this document, and it needs framing rather than burying.
 
-Worth adding, in your own figures:
-
-- How long it ran against live markets, and how many trading days.
-- How many instruments were streamed at once, and roughly how many ticks a second.
-- Capital deployed per trade, and total trades executed.
-- Anything that went wrong and what you changed because of it. This is usually the strongest
-  material in the whole project.
+- **Lead with the seven months, not the rupees.** A system that ran unattended against live
+  markets for seven months and did not blow up is the achievement. ₹10,000 quoted cold
+  invites "is that all?"; "net positive over seven months live" invites "how did it hold
+  up?", which is the conversation you want.
+- **Never dodge the figure if asked.** "About ₹10,000, against this much capital" is a fine
+  answer. Evasion costs far more than a small number does.
+- **Have an answer ready for why you stopped.** The real reason is almost always the good
+  one: the returns did not justify the capital and the attention. Said plainly, that reads as
+  judgement rather than failure.
+- **Check the ₹10,000 is net of costs** — brokerage, STT, stamp duty and GST. Quote the net
+  figure. Anyone who trades will ask, and intraday options charges are not small against a
+  number this size.
+- **Still worth adding:** the capital it ran against, so the figure has a denominator; how
+  many instruments were streamed at once; total trades placed; and anything that broke
+  mid-session and what you changed because of it.
 
 Three things to be straight about, because an interviewer will find them:
 
