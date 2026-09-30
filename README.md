@@ -143,6 +143,52 @@ The app exchanges it for an access token, opens the WebSocket, and the strategie
 
 ---
 
+## Deployment
+
+There is no permanent server. A fresh EC2 instance is launched each morning and **terminated**
+after the close, so nothing is billed or left running between sessions and every day starts
+from a clean AMI. Three Lambdas drive that cycle, each in its own repository:
+
+| Repository | Role |
+|---|---|
+| [start-ec2-lambda-kite](https://github.com/kgoel9899/start-ec2-lambda-kite) | Launches the instance and boots the app |
+| [stop-ec2-lambda-kite](https://github.com/kgoel9899/stop-ec2-lambda-kite) | Terminates it after the close |
+| [delete-dynamo-s3-items-lambda-kite](https://github.com/kgoel9899/delete-dynamo-s3-items-lambda-kite) | Clears the previous session's data |
+
+```
+ morning   ──►  start-ec2-lambda-kite
+                  RunInstances from AMI_ID, tagged CreatedFor=Kite
+                  user-data installs Java 17, pulls app.jar from S3,
+                  runs it with --spring.profiles.active=prod
+                  registers a systemd unit that ships logs to S3 on shutdown
+                  tries SUBNET_ID_A → B → C, so one full AZ doesn't lose the day
+                                    │
+                                    ▼
+                            the trading session
+                                    │
+ after close ──►  stop-ec2-lambda-kite
+                   finds everything tagged CreatedFor=Kite and terminates it
+                   the shutdown unit uploads app.log and logs/ to S3 first
+                                    │
+                                    ▼
+ housekeeping ──►  delete-dynamo-s3-items-lambda-kite
+                    empties the TradeItem table and the bucket's working
+                    folders, leaving top-level objects and cost reports alone
+```
+
+Two consequences worth knowing. **Instances are terminated, not stopped**, so there is no EBS
+bill between sessions and no state carried over — which is why the shutdown unit exists:
+`app.log` and everything under `logs/` (the momentum trade CSV and event log) are copied to S3
+before the instance dies, because nothing on its disk survives. And **the app jar is deployed
+by uploading it to S3**, not by copying it to a host; the next morning's launch picks up
+whatever is there.
+
+The start Lambda takes all of its configuration from environment variables — `AMI_ID`,
+`INSTANCE_TYPE`, `S3_JAR_PATH`, `S3_PATH`, `KEY_NAME`, `SECURITY_GROUP_ID`, `SUBNET_ID_A/B/C`
+and `IAM_INSTANCE_PROFILE_ARN` — so no account-specific values live in that repository.
+
+---
+
 ## API
 
 | Endpoint | Purpose |
