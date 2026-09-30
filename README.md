@@ -1,0 +1,199 @@
+# kite-connect-algo
+
+A self-hosted algorithmic trading system for Indian markets, built on Zerodha's
+[Kite Connect](https://kite.trade) API. It runs five automated intraday strategies on index
+and stock options, manages their risk, and streams live state to a browser dashboard.
+
+Java 17 · Spring Boot 3.5 · Kite Connect 3.5 · DynamoDB · STOMP over SockJS
+
+> **This software places real orders with real money.** Every trade carries a `real` flag;
+> with it false the full lifecycle is simulated and recorded but nothing reaches the broker.
+> Read [Risk controls](#risk-controls) before switching anything to live, and see the
+> [disclaimer](#disclaimer).
+
+---
+
+## What it does
+
+Once the day's Kite access token is set, the system runs unattended:
+
+1. Subscribes to a live tick WebSocket and indexes the NSE and NFO instrument dumps.
+2. Evaluates five strategies on their own cron schedules through market hours.
+3. Places multi-leg option orders once margin is confirmed, and manages targets, stops and
+   trailing from live ticks.
+4. Persists every trade and leg to DynamoDB, and pushes P&L and state to the browser.
+5. Squares off all intraday positions at 15:15 IST.
+
+---
+
+## Strategies
+
+All five share one order engine, one risk engine and one trade book. They differ only in what
+makes them fire.
+
+| Strategy | Fires when | Trades |
+|---|---|---|
+| **ATM short straddle** | Started by hand; the ATM strike is chosen by comparing live CE/PE premiums | BANKNIFTY ATM call and put, both sold |
+| **EMA + SuperTrend** | 7-period EMA crosses the 21-period EMA on NIFTY 5-minute candles, in the direction SuperTrend confirms | NIFTY options |
+| **Threshold move** | An F&O stock trades 2% or 3% away from its previous close | The matching out-of-the-money call or put |
+| **Circuit lock** | A 3-minute candle returns open = high = low, meaning the stock is frozen at a circuit limit | A limit buy on that stock's option, just above its own high |
+| **Manual multi-leg** | Submitted from the dashboard | Any legs: straddle, strangle, or custom |
+
+Some crons are commented out rather than deleted, so those strategies stay runnable by hand
+while their edge is re-checked. The working pattern is: write it, run it in paper, switch it
+on only once the logs justify it.
+
+---
+
+## Architecture
+
+Ticks arrive on one WebSocket and fan out from a single point; orders leave through a single
+point that checks margin first. Adding a strategy means describing a trade, not opening a
+socket or placing an order.
+
+```
+                    ┌──────────────────────────────────────┐
+      orders  ─────►│  Kite Connect (Zerodha)              │
+         ▲          │  Ticker WebSocket: live ticks        │
+         │          │  REST: orders, quotes, margin        │
+         │          └───────────────────┬──────────────────┘
+         │                              │ ticks
+         │                              ▼
+         │          ┌──────────────────────────────────────┐      ┌─────────────────────┐
+         │          │  TickerManager                       │─────►│  CandleService      │
+         │          │  One socket; LTP or Quote mode       │      │  15-second OHLC     │
+         │          │  Fans ticks out to listeners         │      │  3s grace for late  │
+         │          │  Queues order updates, one at a time │      └──────────┬──────────┘
+         │          └───────────────────┬──────────────────┘                 │
+         │                              │ ticks, order updates               │
+         │                              ▼                                    │
+         │   ┌──────────────────────────────────────────────────────┐        │
+         │   │  NiftyStrategyService                                │◄───────┘
+         │   │  Five strategies, each on its own cron window        │
+         │   │  Trade book: active trades, pending orders, legs     │
+         │   │  Risk engine: targets, stops, trailing, square-off   │
+         │   └───────┬──────────────────┬───────────────────┬───────┘
+         │           ▼                  ▼                   ▼
+         │   ┌───────────────┐  ┌─────────────────┐  ┌──────────────────┐
+         └───│  StrategyUtil │  │ DynamoDbService │  │ STOMP publishers │
+             │ Margin first  │  │ Trade/leg state │  │ P&L, quotes      │
+             │ Then place    │  │ Open reloaded   │  │ to the browser   │
+             └───────────────┘  └─────────────────┘  └──────────────────┘
+```
+
+### Layout
+
+```
+src/main/java/com/example/kite_connect_test/
+├── config/          KiteConnect bean, DynamoDB client, lot sizes
+├── controller/      REST endpoints: auth, trade submission, exits
+├── dto/             Client and server trade payloads
+├── model/           TradeItem, LegItem, CandleOHLC, SuperTrendResult
+├── service/
+│   ├── NiftyStrategyService     The hub: strategies, trade book, risk engine
+│   ├── EmaSuperTrendStrategy    EMA, ATR and SuperTrend
+│   ├── CandleService            15-second OHLC from ticks
+│   └── DynamoDbService          Trade persistence
+├── ticker/          TickerManager: the Kite WebSocket and tick fan-out
+├── util/            StrategyUtil: margin checks, order placement, lookups
+└── websocket/       STOMP publishers for the dashboard
+```
+
+---
+
+## Getting started
+
+### Prerequisites
+
+- JDK 17+
+- A [Kite Connect](https://kite.trade) subscription and an app with an API key and secret
+- AWS credentials with DynamoDB access, and a `TradeItem` table in `ap-south-1`
+
+### Configuration
+
+Credentials are read from the environment. Spring's relaxed binding maps them, and
+environment variables take precedence over `application.properties`:
+
+```bash
+export KITE_API_KEY=your_api_key
+export KITE_API_SECRET=your_api_secret
+```
+
+**Never commit real credentials.** `application.properties` is tracked, so anything placed
+there ends up in git history permanently.
+
+### Run
+
+```bash
+./mvnw spring-boot:run
+```
+
+The dashboard is at <http://localhost:9899>.
+
+### Daily login
+
+Kite access tokens expire each morning, so this is a manual step regardless of setup:
+
+1. Open `https://kite.zerodha.com/connect/login?v=3&api_key=YOUR_API_KEY`.
+2. Log in. Copy `request_token=...` out of the address bar after the redirect.
+3. Paste it into the dashboard, which posts to `/api/strategy/set-token`.
+
+The app exchanges it for an access token, opens the WebSocket, and the strategies take over.
+`POST /api/strategy/set-access-token` skips the exchange if you already hold a valid token.
+
+---
+
+## API
+
+| Endpoint | Purpose |
+|---|---|
+| `GET /api/strategy/login` | Redirect into Kite's login |
+| `POST /api/strategy/set-token` | Exchange a request token for an access token |
+| `POST /api/strategy/set-access-token` | Set an access token directly |
+| `GET /api/strategy/trades` | The live trade book |
+| `GET /api/strategy/trade/{tradeId}` | One trade with its P&L |
+| `POST /api/strategy/execute` | Submit a custom multi-leg trade |
+| `POST /api/strategy/exit-leg` | Exit a single leg |
+| `POST /api/strategy/exit-trade` | Exit one trade |
+| `POST /api/strategy/exit-all-trades` | Exit everything |
+| `DELETE /api/strategy/delete-trade/{tradeId}` | Remove a trade record |
+
+---
+
+## Risk controls
+
+The risk engine sits between every strategy and the broker, so a new strategy inherits all of
+it by describing a trade rather than by placing an order.
+
+- **Margin is checked before the order, not after the rejection.** Kite's margin API is
+  called with the trade's legs and the trade is skipped if funds are short. This matters most
+  for multi-leg orders, where a partial fill leaves an unhedged position.
+- **Stops exist at two levels.** Each leg can carry its own rupee stop, and the trade carries
+  one for the combined position. A strangle exits only the losing leg; everything else exits
+  whole.
+- **Trailing only ever tightens.** Profit is divided by the trailing step to get a multiple,
+  and the stop moves to that multiple of the trailing amount. A move back down leaves the
+  stop where it was.
+- **Protective stops rest at the broker.** The EMA strategy places a real stop order on Kite
+  at entry, so the position stays protected even if the application is not running.
+- **Manual intervention is detected and absorbed.** An order completing on Kite that this
+  application did not tag as its own suppresses automated stop checks and reconciles the
+  trade book, so a leg closed by hand in the Kite app is recorded rather than fought over.
+- **Everything intraday is closed at 15:15**, ahead of the broker's own auto square-off, so
+  the exit price lands in this system's own records.
+
+Tick-driven P&L updates are guarded by a compare-and-set flag so a slow pass cannot overlap
+the next one, and broker order callbacks are drained by a single-threaded executor so two
+updates never mutate the same trade at once.
+
+---
+
+## Disclaimer
+
+This is personal software, published as a portfolio piece. It is not investment advice, not a
+product, and carries no warranty of any kind.
+
+Trading leveraged intraday options can lose money faster than it makes it, and automation
+removes the pause where a human would have reconsidered. If you run this, run it in paper
+mode first, understand every strategy before enabling it, and accept that any losses are
+yours alone.
