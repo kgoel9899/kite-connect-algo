@@ -45,6 +45,53 @@ on only once the logs justify it.
 
 ---
 
+## 15-second momentum strategy
+
+Package `momentum`. Watches every NSE stock whose previous close is between ₹200 and ₹20,000
+(about 1,000 to 1,500 stocks). When a stock moves 0.8% inside any rolling 15-second window it
+buys (up move) or sells short (down move) intraday (MIS). The stop starts 2% away and trails in
+1% steps: at +1% profit it moves to -1%, at +2% to cost, at +3% to +1%, and so on. Everything is
+squared off at 15:14, before the existing 15:15 square-off.
+
+**It starts in paper mode** (`momentum.live=false`): signals, sizing and trailing all run and
+are written to `logs/momentum-*.csv`, but no order is sent. Set `momentum.live=true` only after
+checking the paper results and the settings in `application.properties`.
+
+How ticks flow:
+
+```
+Kite WebSocket thread ──► LMAX Disruptor ring buffer (65,536 preallocated slots)
+                              │ each stock is pinned to one shard
+                 ┌────────────┼────────────┐
+              shard 0      shard 1  ...  shard N-1     one thread per CPU core
+         15-second window per stock, trailing for open trades
+                 └──────── signals and stop moves ─┘
+                              ▼
+          OrderDispatcher: priority queue (stop > exit > entry), 8 orders/s limit
+                              ▼
+                       Kite REST, 4 worker threads
+```
+
+- The WebSocket thread only copies token, price and time into the ring and returns.
+- No tick is dropped: if the ring is ever full the WebSocket thread waits for a free slot.
+  A test pushes 300,000 ticks for 1,000 stocks through a deliberately tiny ring and checks
+  every one is handled (about 900,000 ticks a second on a 4-core machine, against roughly
+  1,000 a second from Kite for 1,000 stocks).
+- Live orders are LIMIT and SL (stop-limit) only, never MARKET, priced through the spread and
+  clamped to the circuit limits. Entries that do not fill in 5 seconds are cancelled.
+- Before any exit the resting stop is cancelled and its state confirmed, so a stop that filled
+  at the same moment can never be followed by a second exit order.
+- A trade closed by hand in Kite is recorded as closed and its stop is cancelled.
+- Entries stop for the day after `momentum.max-daily-loss` of realised loss.
+
+Endpoints: `GET /api/momentum/status`, `GET /api/momentum/positions`, `POST /api/momentum/pause`,
+`POST /api/momentum/resume`, `POST /api/momentum/exit/{id}`, `POST /api/momentum/exit-all`.
+
+Kite limits that matter here: one API key gives 3 WebSocket connections of 3,000 instruments
+each, so one key is enough. Orders are limited to 10 a second, 400 a minute and 5,000 a day
+per account, shared with the other strategies. Since 1 April 2026 API orders must come from a
+static IP registered with Kite, so the EC2 instance needs an Elastic IP.
+
 ## Architecture
 
 Ticks arrive on one WebSocket and fan out from a single point; orders leave through a single

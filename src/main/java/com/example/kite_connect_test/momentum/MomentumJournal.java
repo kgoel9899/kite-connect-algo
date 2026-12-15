@@ -1,0 +1,110 @@
+package com.example.kite_connect_test.momentum;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.stereotype.Component;
+
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.*;
+import java.time.LocalDate;
+import java.time.ZoneId;
+import java.time.ZonedDateTime;
+import java.util.Locale;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
+/**
+ * Appends every signal and every finished trade to CSV files under logs/, which the shutdown
+ * unit on EC2 copies to S3. Writes happen on one background thread so the tick path never
+ * touches the disk.
+ */
+@Component
+public class MomentumJournal {
+
+    private static final Logger logger = LoggerFactory.getLogger(MomentumJournal.class);
+    private static final ZoneId IST = ZoneId.of("Asia/Kolkata");
+
+    private final ExecutorService writer = Executors.newSingleThreadExecutor(OrderDispatcher.named("momentum-journal-"));
+    private final Path dir;
+
+    public MomentumJournal(MomentumProperties props) {
+        this.dir = Paths.get(props.getLogDir());
+    }
+
+    /** Writes what is queued, then stops. Lines written while the app shuts down are not lost. */
+    @jakarta.annotation.PreDestroy
+    public void close() {
+        writer.shutdown();
+        try {
+            writer.awaitTermination(5, java.util.concurrent.TimeUnit.SECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    public void signal(MomentumSymbol s, boolean up, double ltp, double reference, String outcome) {
+        String line = String.join(",", now(), s.tradingSymbol(), up ? "UP" : "DOWN",
+                fmt(reference), fmt(ltp), fmt(pct(up ? ltp - reference : reference - ltp, reference)), csv(outcome));
+        append("momentum-signals", "time,symbol,direction,reference,ltp,move_pct,outcome", line);
+    }
+
+    public void event(MomentumPosition p, String what) {
+        String line;
+        synchronized (p) {
+            line = String.join(",", now(), p.id, p.symbol.tradingSymbol(), p.isLong ? "BUY" : "SELL",
+                    String.valueOf(p.qty), fmt(p.entryPrice), fmt(p.stopPct), fmt(p.stopTrigger),
+                    fmt(p.lastPrice), csv(what));
+        }
+        append("momentum-events", "time,id,symbol,side,qty,entry,stop_pct,stop_trigger,ltp,event", line);
+    }
+
+    public void trade(MomentumPosition p) {
+        String line;
+        synchronized (p) {
+            line = String.join(",", now(), p.id, p.symbol.tradingSymbol(), p.isLong ? "BUY" : "SELL",
+                    String.valueOf(p.qty), fmt(p.signalPrice), fmt(p.entryPrice), fmt(p.exitPrice),
+                    fmt(p.bestProfitPct), fmt(p.pnl()), csv(p.exitReason), p.live ? "live" : "paper");
+        }
+        append("momentum-trades", "time,id,symbol,side,qty,signal_price,entry,exit,best_profit_pct,pnl,exit_reason,mode", line);
+    }
+
+    private void append(String name, String header, String line) {
+        if (writer.isShutdown()) {
+            logger.info("{} (journal closed): {}", name, line);
+            return;
+        }
+        try {
+            writer.execute(() -> {
+            try {
+                Files.createDirectories(dir);
+                Path file = dir.resolve(name + "-" + LocalDate.now(IST) + ".csv");
+                boolean fresh = Files.notExists(file);
+                String text = (fresh ? header + "\n" : "") + line + "\n";
+                Files.writeString(file, text, StandardCharsets.UTF_8, StandardOpenOption.CREATE, StandardOpenOption.APPEND);
+            } catch (IOException e) {
+                logger.warn("Could not write {} journal line", name, e);
+            }
+            });
+        } catch (java.util.concurrent.RejectedExecutionException e) {
+            logger.info("{} (journal closed): {}", name, line);
+        }
+    }
+
+    private static String now() {
+        return ZonedDateTime.now(IST).toLocalDateTime().toString();
+    }
+
+    private static double pct(double diff, double base) {
+        return base == 0 ? 0 : diff / base * 100.0;
+    }
+
+    private static String fmt(double v) {
+        return String.format(Locale.ROOT, "%.2f", v);
+    }
+
+    private static String csv(String s) {
+        if (s == null) return "";
+        return "\"" + s.replace("\"", "'") + "\"";
+    }
+}

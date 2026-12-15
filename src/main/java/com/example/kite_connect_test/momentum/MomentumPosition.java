@@ -1,0 +1,70 @@
+package com.example.kite_connect_test.momentum;
+
+import java.util.concurrent.atomic.AtomicBoolean;
+
+/**
+ * One momentum trade. Mutated from the shard thread (trailing), the order-update thread
+ * (fills) and the order workers, so every change goes through {@code synchronized (this)}.
+ */
+public final class MomentumPosition {
+
+    public enum Status { PENDING_ENTRY, OPEN, EXITING, CLOSED }
+
+    final String id;
+    final MomentumSymbol symbol;
+    final boolean isLong;
+    final double signalPrice;
+    final double referencePrice;
+    final long signalAtMillis;
+    final boolean live;
+
+    int requestedQty;
+    int qty;
+    double entryPrice;
+    String entryOrderId;
+    long entryPlacedAtMillis;
+
+    /** Stop in percent of entry; -2 means 2% against the trade. */
+    double stopPct;
+    double stopTrigger;
+    String stopOrderId;
+    /** Stop level the trailing rule wants; the order worker brings the broker order up to it. */
+    volatile double desiredStopPct;
+    final AtomicBoolean stopModifyQueued = new AtomicBoolean(false);
+
+    String exitOrderId;
+    double exitPrice;
+    String exitReason;
+    Status status = Status.PENDING_ENTRY;
+    long openedAtMillis;
+    long closedAtMillis;
+    double lastPrice;
+    double bestProfitPct;
+
+    MomentumPosition(String id, MomentumSymbol symbol, boolean isLong, double signalPrice,
+                     double referencePrice, long signalAtMillis, boolean live) {
+        this.id = id;
+        this.symbol = symbol;
+        this.isLong = isLong;
+        this.signalPrice = signalPrice;
+        this.referencePrice = referencePrice;
+        this.signalAtMillis = signalAtMillis;
+        this.live = live;
+    }
+
+    public synchronized double pnl() {
+        double ref = status == Status.CLOSED ? exitPrice : lastPrice;
+        if (qty == 0 || entryPrice == 0 || ref == 0) return 0;
+        return (isLong ? ref - entryPrice : entryPrice - ref) * qty;
+    }
+
+    public synchronized MomentumPositionView view() {
+        return new MomentumPositionView(id, symbol.tradingSymbol(), isLong ? "BUY" : "SELL", qty,
+                entryPrice, stopPct, stopTrigger, lastPrice, exitPrice, status.name(), exitReason,
+                Math.round(pnl() * 100) / 100.0, live);
+    }
+
+    public record MomentumPositionView(String id, String symbol, String side, int qty, double entryPrice,
+                                       double stopPct, double stopTrigger, double lastPrice, double exitPrice,
+                                       String status, String exitReason, double pnl, boolean live) {}
+}

@@ -18,6 +18,7 @@ import java.time.LocalTime;
 import java.time.ZoneId;
 import java.util.*;
 import java.util.concurrent.*;
+import java.util.function.Consumer;
 import java.util.stream.Collectors;
 
 @Component
@@ -28,6 +29,8 @@ public class TickerManager {
     private final Set<Long> quoteTokens = ConcurrentHashMap.newKeySet();
     private final Map<Long, MyOHLC> latestTicks = new ConcurrentHashMap<>();
     private final List<TickListener> listeners = new CopyOnWriteArrayList<>();
+    private final List<Consumer<List<Tick>>> rawTickConsumers = new CopyOnWriteArrayList<>();
+    private final List<Runnable> connectedListeners = new CopyOnWriteArrayList<>();
     private final BlockingQueue<Order> orderUpdates = new LinkedBlockingQueue<>();
     private final ExecutorService kiteOrderProcessor = Executors.newSingleThreadExecutor(); // Ensures 1-at-a-time
     private static final Logger logger = LoggerFactory.getLogger(TickerManager.class);
@@ -82,14 +85,30 @@ public class TickerManager {
                     listener.initEmaCrossoverData();
                     listener.subscribeIndices();
                 }
+                for (Runnable r : connectedListeners) {
+                    try {
+                        r.run();
+                    } catch (Exception e) {
+                        logger.error("Connected listener failed", e);
+                    }
+                }
             }
         });
 
         ticker.setOnTickerArrivalListener(ticks -> {
+            // raw consumers (the momentum ring buffer) go first and only copy the ticks
+            for (Consumer<List<Tick>> c : rawTickConsumers) {
+                try {
+                    c.accept(ticks);
+                } catch (Exception e) {
+                    logger.error("Raw tick consumer failed", e);
+                }
+            }
             ArrayList<Long> toUpdateTokens = new ArrayList<>();
             for (Tick tick : ticks) {
                 long token = tick.getInstrumentToken();
                 MyOHLC ohlc = latestTicks.get(token);
+                if (ohlc == null) continue;
                 double ltp = tick.getLastTradedPrice();
                 if(quoteTokens.contains(token)) {
                     ohlc.setOpen(tick.getOpenPrice());
@@ -202,6 +221,16 @@ public class TickerManager {
 
     public void addListener(TickListener listener) {
         listeners.add(listener);
+    }
+
+    /** Gets every tick frame first, on the WebSocket thread. Must return quickly. */
+    public void addRawTickConsumer(Consumer<List<Tick>> consumer) {
+        rawTickConsumers.add(consumer);
+    }
+
+    /** Runs once, the first time the ticker connects. */
+    public void addConnectedListener(Runnable r) {
+        connectedListeners.add(r);
     }
 
     public double getLtp(long token) {
