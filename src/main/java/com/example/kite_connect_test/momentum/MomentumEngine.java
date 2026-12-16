@@ -213,6 +213,11 @@ public class MomentumEngine implements TickListener {
         logger.info("Momentum universe: {} NSE instruments; {} plain EQ stocks kept, {} ETFs and funds, {} in other series (-BE, -SM, bonds...) and {} non-equity left out; fetching previous close and circuit limits",
                 nse.size(), candidates.size(), funds, otherSeries, notEq);
         int noQuote = 0, belowBand = 0, aboveBand = 0, thinVolume = 0, batchNo = 0;
+        double minTraded = scaledMinTradedValue(nowIst());
+        if (minTraded > props.getMinTradedValue()) {
+            logger.info("Momentum universe: picking stocks late, at {}, so the traded-value bar is scaled from {} to {} rupees",
+                    nowIst().withNano(0), Math.round(props.getMinTradedValue()), Math.round(minTraded));
+        }
 
         List<String> keys = new ArrayList<>(candidates.keySet());
         int nextShard = 0;
@@ -230,11 +235,11 @@ public class MomentumEngine implements TickListener {
                 if (prevClose < props.getMinPrevClose()) { belowBand++; continue; }
                 if (prevClose > props.getMaxPrevClose()) { aboveBand++; continue; }
                 double tradedValue = q.volumeTradedToday * q.averagePrice;
-                if (tradedValue < props.getMinTradedValue()) {
+                if (tradedValue < minTraded) {
                     thinVolume++;
                     if (props.getTraceSymbols().contains(inst.tradingsymbol)) {
                         logger.info("TRACE {}: left out, traded only {} rupees today (needs {})", inst.tradingsymbol,
-                                Math.round(tradedValue), Math.round(props.getMinTradedValue()));
+                                Math.round(tradedValue), Math.round(minTraded));
                     }
                     continue;
                 }
@@ -252,7 +257,7 @@ public class MomentumEngine implements TickListener {
         }
         logger.info("Momentum universe: {} stocks with previous close between {} and {} that traded at least {} rupees by {}; "
                         + "left out {} below, {} above, {} that traded less, {} with no quote",
-                universe.size(), props.getMinPrevClose(), props.getMaxPrevClose(), Math.round(props.getMinTradedValue()),
+                universe.size(), props.getMinPrevClose(), props.getMaxPrevClose(), Math.round(minTraded),
                 nowIst().withNano(0), belowBand, aboveBand, thinVolume, noQuote);
         long now0 = clock.getAsLong();
         for (Long token : universe.keySet()) lastTickAt.put(token, new AtomicLong(now0));
@@ -274,6 +279,19 @@ public class MomentumEngine implements TickListener {
         if (universe.size() > 2500) {
             logger.warn("Momentum universe uses {} of the 3,000 instruments one Kite WebSocket allows", universe.size());
         }
+    }
+
+    /**
+     * The bar is set for the selection time (09:55, 40 minutes after the 09:15 open). If the app
+     * picks stocks later, say after a restart at 13:00, every stock has had more time to trade, so
+     * the bar grows in step with the minutes since the open to stay just as strict.
+     */
+    double scaledMinTradedValue(LocalTime at) {
+        LocalTime open = LocalTime.of(9, 15);
+        long base = java.time.Duration.between(open, props.getSelectionTime()).toMinutes();
+        long now = java.time.Duration.between(open, at).toMinutes();
+        if (base <= 0 || now <= base) return props.getMinTradedValue();
+        return props.getMinTradedValue() * now / base;
     }
 
     /** For tests: add stocks without calling Kite. */

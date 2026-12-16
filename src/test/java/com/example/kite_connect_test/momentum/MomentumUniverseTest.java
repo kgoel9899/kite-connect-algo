@@ -71,4 +71,19 @@ class MomentumUniverseTest {
             engine.stopAll();
         }
     }
+
+    @Test
+    void barGrowsWhenStocksArePickedLate() {
+        MomentumProperties p = new MomentumProperties();
+        p.setLogDir(tmp.toString());
+        MomentumEngine engine = new MomentumEngine(p, null, null, new MomentumEngineTest.FakeBroker(), new MomentumJournal(p), () -> 0L);
+        try {
+            assertEquals(1_000_000, engine.scaledMinTradedValue(java.time.LocalTime.of(9, 55)), 1e-6);
+            assertEquals(1_000_000, engine.scaledMinTradedValue(java.time.LocalTime.of(9, 20)), 1e-6);
+            assertEquals(2_000_000, engine.scaledMinTradedValue(java.time.LocalTime.of(10, 35)), 1e-6); // 80 of 40 minutes
+            assertEquals(9_000_000, engine.scaledMinTradedValue(java.time.LocalTime.of(15, 15)), 1e-6); // 360 of 40 minutes
+        } finally {
+            engine.stopAll();
+        }
+    }
 }
