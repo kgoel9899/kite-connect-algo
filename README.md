@@ -47,11 +47,14 @@ on only once the logs justify it.
 
 ## 15-second momentum strategy
 
-Package `momentum`. Watches every NSE stock whose previous close is between ₹200 and ₹20,000
-(about 1,000 to 1,500 stocks). When a stock moves 0.8% inside any rolling 15-second window it
-buys (up move) or sells short (down move) intraday (MIS). The stop starts 2% away and trails in
-1% steps: at +1% profit it moves to -1%, at +2% to cost, at +3% to +1%, and so on. Everything is
-squared off at 15:14, before the existing 15:15 square-off.
+Package `momentum`. At 09:55 it picks the NSE stocks whose previous close is between ₹200 and
+₹20,000 and that have traded at least ₹3 crore so far that day (`momentum.min-traded-value`,
+volume times average price), and watches only those for the rest of the day. From 10:00, when a
+stock moves 0.8% inside any rolling 15-second window it buys (up move) or sells short (down move)
+intraday (MIS). The stop starts 2% away and trails in 1% steps: at +1% profit it moves to -1%,
+at +2% to cost, at +3% to +1%, and so on. New momentum trades stop at 15:15 and everything is
+squared off at 15:20, before Zerodha's 15:25 MIS auto square-off. The other strategies keep
+their own timings.
 
 **It starts in paper mode** (`momentum.live=false`): signals, sizing and trailing all run and
 are written to `logs/momentum-*.csv`, but no order is sent. Set `momentum.live=true` only after

@@ -25,6 +25,10 @@ public class MomentumProperties {
     private double minPrevClose = 200;
     /** Previous day's close must be at most this (rupees). */
     private double maxPrevClose = 20000;
+    /** The stocks to watch are picked at this time (IST), from what each has traded so far today. */
+    private LocalTime selectionTime = LocalTime.of(9, 55);
+    /** Rupees a stock must have traded today by the selection time (volume x average price) to be watched. */
+    private double minTradedValue = 30_000_000;
 
     // ---- signal ----
     /** Rolling window over which the move is measured. */
@@ -38,7 +42,7 @@ public class MomentumProperties {
     /** Every time profit grows by this much, the stop moves up by the same amount. */
     private double trailStepPct = 1.0;
     /** Square off everything still open at this time (IST). */
-    private LocalTime squareOffTime = LocalTime.of(15, 14);
+    private LocalTime squareOffTime = LocalTime.of(15, 20);
 
     // ---- sizing and risk ----
     /** Rupee value of each position; quantity = floor(capitalPerTrade / price). */
@@ -50,9 +54,9 @@ public class MomentumProperties {
     /** Only one entry per stock per day. */
     private int maxEntriesPerSymbol = 1;
     /** No new entries before this time (IST). */
-    private LocalTime entryStart = LocalTime.of(9, 16);
+    private LocalTime entryStart = LocalTime.of(10, 0);
     /** No new entries after this time (IST). */
-    private LocalTime entryEnd = LocalTime.of(14, 45);
+    private LocalTime entryEnd = LocalTime.of(15, 15);
     /** Skip a long within this percent of the upper circuit, or a short within it of the lower one. */
     private double circuitBufferPct = 1.0;
 

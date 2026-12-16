@@ -96,6 +96,8 @@ public class MomentumEngine implements TickListener {
     private volatile String pauseReason = "";
     private volatile boolean squaredOff = false;
     private volatile boolean universeLoaded = false;
+    private final java.util.concurrent.atomic.AtomicBoolean universeLoading = new java.util.concurrent.atomic.AtomicBoolean();
+    private volatile long lastUniverseAttemptAt = 0;
 
     private int shardCount;
     private Disruptor<TickEvent> disruptor;
@@ -143,7 +145,8 @@ public class MomentumEngine implements TickListener {
         scheduler.scheduleAtFixedRate(this::housekeeping, 1, 1, TimeUnit.SECONDS);
 
         tickerManager.addRawTickConsumer(this::publish);
-        tickerManager.addConnectedListener(() -> new Thread(this::loadUniverseSafely, "momentum-universe").start());
+        // the stocks are picked at the selection time (09:55) from how much each has traded; housekeeping starts it
+        tickerManager.addConnectedListener(this::maybeLoadUniverse);
         tickerManager.addListener(this);
         logger.info("Momentum strategy ready: {} mode, {} shards, ring of {} slots, {}% in {}s, stop {}% trailing every {}%",
                 props.isLive() ? "LIVE" : "PAPER", shardCount, props.getRingBufferSize(), props.getMovePct(),
@@ -165,15 +168,29 @@ public class MomentumEngine implements TickListener {
 
     // ------------------------------------------------------------------ universe
 
+    /** Starts the universe load once the selection time has passed and the WebSocket is up; retries a failure after a minute. */
+    private void maybeLoadUniverse() {
+        if (universeLoaded || nowIst().isBefore(props.getSelectionTime()) || !wsConnected()) return;
+        if (clock.getAsLong() - lastUniverseAttemptAt < 60_000) return;
+        if (!universeLoading.compareAndSet(false, true)) return;
+        lastUniverseAttemptAt = clock.getAsLong();
+        new Thread(this::loadUniverseSafely, "momentum-universe").start();
+    }
+
     private void loadUniverseSafely() {
         try {
             loadUniverse();
         } catch (Throwable e) {
-            logger.error("Could not load the momentum universe; the strategy will not trade today.", e);
+            logger.error("Could not load the momentum universe; trying again in a minute.", e);
+        } finally {
+            universeLoading.set(false);
         }
     }
 
-    /** NSE EQ stocks whose previous close is inside the band, then one WebSocket subscription for all. */
+    /**
+     * NSE EQ stocks whose previous close is inside the band and that have traded at least
+     * momentum.min-traded-value rupees so far today, then one WebSocket subscription for all.
+     */
     void loadUniverse() throws Exception, KiteException {
         if (universeLoaded) return;
         long t0 = clock.getAsLong();
@@ -191,7 +208,7 @@ public class MomentumEngine implements TickListener {
         }
         logger.info("Momentum universe: {} NSE instruments; {} plain EQ stocks kept, {} in other series (-BE, -SM, bonds...) and {} non-equity left out; fetching previous close and circuit limits",
                 nse.size(), candidates.size(), otherSeries, notEq);
-        int noQuote = 0, belowBand = 0, aboveBand = 0, batchNo = 0;
+        int noQuote = 0, belowBand = 0, aboveBand = 0, thinVolume = 0, batchNo = 0;
 
         List<String> keys = new ArrayList<>(candidates.keySet());
         int nextShard = 0;
@@ -208,6 +225,15 @@ public class MomentumEngine implements TickListener {
                 double prevClose = q.ohlc.close;     // Kite's quote ohlc.close is the previous session's close
                 if (prevClose < props.getMinPrevClose()) { belowBand++; continue; }
                 if (prevClose > props.getMaxPrevClose()) { aboveBand++; continue; }
+                double tradedValue = q.volumeTradedToday * q.averagePrice;
+                if (tradedValue < props.getMinTradedValue()) {
+                    thinVolume++;
+                    if (props.getTraceSymbols().contains(inst.tradingsymbol)) {
+                        logger.info("TRACE {}: left out, traded only {} rupees today (needs {})", inst.tradingsymbol,
+                                Math.round(tradedValue), Math.round(props.getMinTradedValue()));
+                    }
+                    continue;
+                }
                 MomentumSymbol sym = new MomentumSymbol(inst.instrument_token, inst.tradingsymbol,
                         inst.tick_size, prevClose, q.lowerCircuitLimit, q.upperCircuitLimit, nextShard++ % shardCount);
                 universe.put(inst.instrument_token, sym);
@@ -220,8 +246,10 @@ public class MomentumEngine implements TickListener {
                     batchNo, batch.length, clock.getAsLong() - q0, universe.size());
             Thread.sleep(1100); // quote endpoint allows about one call a second
         }
-        logger.info("Momentum universe: {} stocks with previous close between {} and {}; left out {} below, {} above, {} with no quote",
-                universe.size(), props.getMinPrevClose(), props.getMaxPrevClose(), belowBand, aboveBand, noQuote);
+        logger.info("Momentum universe: {} stocks with previous close between {} and {} that traded at least {} rupees by {}; "
+                        + "left out {} below, {} above, {} that traded less, {} with no quote",
+                universe.size(), props.getMinPrevClose(), props.getMaxPrevClose(), Math.round(props.getMinTradedValue()),
+                nowIst().withNano(0), belowBand, aboveBand, thinVolume, noQuote);
         long now0 = clock.getAsLong();
         for (Long token : universe.keySet()) lastTickAt.put(token, new AtomicLong(now0));
         List<Long> tokens = new ArrayList<>(universe.keySet());
@@ -966,6 +994,7 @@ public class MomentumEngine implements TickListener {
                 logger.info("Momentum square-off: closing {} open trades", openByToken.size());
                 exitAll("square-off");
             }
+            maybeLoadUniverse();
             long nowMs = clock.getAsLong();
             if (props.getHeartbeatSeconds() > 0 && nowMs - lastHeartbeatAt >= props.getHeartbeatSeconds() * 1000L) {
                 lastHeartbeatAt = nowMs;
@@ -1027,7 +1056,7 @@ public class MomentumEngine implements TickListener {
             if (quiet >= limit) {
                 if (silent.add(e.getKey())) newlySilent.add(name);
             } else if (silent.remove(e.getKey())) {
-                logger.info("Momentum: {} is ticking again", name);
+                logger.debug("Momentum: {} is ticking again", name);
             }
         }
         if (!newlySilent.isEmpty()) {
@@ -1156,6 +1185,12 @@ public class MomentumEngine implements TickListener {
     int openCount() { synchronized (this) { return openCount; } }
     double realisedPnl() { synchronized (this) { return realisedPnl; } }
     List<MomentumPosition> positions() { return positions; }
+    Set<String> universeSymbolsForTest() {
+        Set<String> out = new TreeSet<>();
+        for (MomentumSymbol m : universe.values()) out.add(m.tradingSymbol());
+        return out;
+    }
+
     void startOrdersOnlyForTest() {
         shardCount = 1;
         dispatcher = new OrderDispatcher(new OrderRateLimiter(props.getOrdersPerSecond(), props.getOrdersPerMinute(), clock),

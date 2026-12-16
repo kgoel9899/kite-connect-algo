@@ -105,7 +105,7 @@ class MomentumEngineTest {
 
         MomentumSymbol late = new MomentumSymbol(202, "LATE", 0.05, 500, 450, 550, 0);
         engine.addToUniverse(late);
-        offset.set(5L * 3600 * 1000);    // 15:00, after the 14:45 entry cut-off
+        offset.set(5L * 3600 * 1000 + 16L * 60 * 1000);    // 15:16, after the 15:15 entry cut-off
         engine.onTickForTest(202, 500, now());
         engine.onTickForTest(202, 505, now() + 1000);
         assertEquals(1, engine.positions().size());
