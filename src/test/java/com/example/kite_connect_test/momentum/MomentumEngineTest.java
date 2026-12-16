@@ -215,7 +215,7 @@ class MomentumEngineTest {
         o.status = status;
         o.filledQuantity = String.valueOf(filled);
         o.averagePrice = String.valueOf(avg);
-        o.tag = "algoOrder";
+        o.tag = KiteMomentumBroker.TAG;
         o.tradingSymbol = "ABC";
         return o;
     }

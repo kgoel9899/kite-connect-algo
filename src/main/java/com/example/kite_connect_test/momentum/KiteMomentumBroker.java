@@ -14,13 +14,14 @@ import java.util.List;
  * never MARKET: since April 2026 the exchanges reject algo MARKET and SL-M orders that carry
  * no market protection, and a marketable limit caps slippage in a fast move anyway.
  *
- * <p>Orders are tagged {@code algoOrder}, which the existing order-update handler in
- * NiftyStrategyService already treats as "ours, not a manual trade" and ignores.</p>
+ * <p>Orders are tagged {@code momentum}. NiftyStrategyService treats that tag like its own
+ * {@code algoOrder}: its order-update handler ignores them, and its 3:15 PM square-off does not
+ * cancel them, so momentum's stop orders stay in place.</p>
  */
 @Component
 public class KiteMomentumBroker implements MomentumBroker {
 
-    static final String TAG = "algoOrder";
+    public static final String TAG = "momentum";
 
     private final KiteConnect kiteConnect;
 

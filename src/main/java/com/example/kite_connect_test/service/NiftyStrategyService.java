@@ -1,5 +1,6 @@
 package com.example.kite_connect_test.service;
 
+import com.example.kite_connect_test.momentum.KiteMomentumBroker;
 import com.example.kite_connect_test.config.AppConstants;
 import com.example.kite_connect_test.dto.*;
 import com.example.kite_connect_test.model.CandleOHLC;
@@ -469,8 +470,8 @@ public class NiftyStrategyService implements TickListener {
         try {
             List<Order> orders = kiteConnect.getOrders();
             for (Order order : orders) {
-                // Only cancel orders that are OPEN / PENDING
-                if (StrategyUtil.isOrderOpen(order.status)) {
+                // Only cancel orders that are OPEN / PENDING, and leave the momentum strategy's orders alone
+                if (cancelAtSquareOff(order)) {
                     try {
                         kiteConnect.cancelOrder(order.orderId, order.orderVariety);
                         logger.info("Cancelled order: {}", order.orderId);
@@ -484,7 +485,12 @@ public class NiftyStrategyService implements TickListener {
         }
     }
 
-    private double getInstLTP(long token) {
+    /** The 3:15 PM square-off cancels open orders, except the momentum strategy's, which keeps its own stops until 3:20 PM. */
+    static boolean cancelAtSquareOff(Order order) {
+        return StrategyUtil.isOrderOpen(order.status) && !KiteMomentumBroker.TAG.equalsIgnoreCase(order.tag);
+    }
+
+        private double getInstLTP(long token) {
         tickerManager.subscribeTokenQuote(new ArrayList<>(List.of(token)), true);
         for (int i = 0; i < 5; i++) { // Retry for ~500ms max
             double ltp = tickerManager.getLtp(token);
@@ -885,7 +891,7 @@ public class NiftyStrategyService implements TickListener {
 
     @Override
     public void onOrderUpdate(Order order) {
-        if("algoOrder".equalsIgnoreCase(order.tag)) return;
+        if("algoOrder".equalsIgnoreCase(order.tag) || KiteMomentumBroker.TAG.equalsIgnoreCase(order.tag)) return;
         Set<String> slOrderIds = new HashSet<>(tradeIdToSlOrderIdMap.values());
         if("COMPLETE".equalsIgnoreCase(order.status)) {
             logger.info("Manual order placed on Kite, suppressing automatic SL checks");

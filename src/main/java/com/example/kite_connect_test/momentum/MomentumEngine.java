@@ -882,7 +882,8 @@ public class MomentumEngine implements TickListener {
                 orphanSeenAt.put(o.orderId, clock.getAsLong());
                 if (byOrderId.containsKey(o.orderId)) replayOrphan(o.orderId); // the ID was registered meanwhile
                 logger.debug("Momentum: update for {} ({}) came before its order ID was stored; keeping it", o.orderId, o.status);
-            } else if ("COMPLETE".equalsIgnoreCase(o.status)) {
+            } else if ("COMPLETE".equalsIgnoreCase(o.status) && !"algoOrder".equalsIgnoreCase(o.tag)) {
+                // algoOrder fills belong to the Nifty strategy, not to a hand-closed momentum trade
                 absorbManualExit(o);
             }
             return;
