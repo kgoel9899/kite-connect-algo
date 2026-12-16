@@ -25,6 +25,8 @@ public class MomentumProperties {
     private double minPrevClose = 200;
     /** Previous day's close must be at most this (rupees). */
     private double maxPrevClose = 20000;
+    /** Leave out ETFs and liquid or gilt funds, which barely move. */
+    private boolean excludeFunds = true;
     /** The stocks to watch are picked at this time (IST), from what each has traded so far today. */
     private LocalTime selectionTime = LocalTime.of(9, 55);
     /** Rupees a stock must have traded today by the selection time (volume x average price) to be watched. */

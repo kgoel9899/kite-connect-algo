@@ -1,5 +1,6 @@
 package com.example.kite_connect_test.momentum;
 
+import java.util.List;
 import org.junit.jupiter.api.Test;
 
 import java.util.concurrent.atomic.AtomicLong;
@@ -116,6 +117,14 @@ class MomentumMathTest {
         assertFalse(MomentumSymbol.isTradableEquity("NSE", "INDICES", "EQ", "NIFTY 50"));
         assertFalse(MomentumSymbol.isTradableEquity("BSE", "BSE", "EQ", "RELIANCE"));
         assertFalse(MomentumSymbol.isTradableEquity("NSE", "NFO-OPT", "CE", "NIFTY26DEC24000CE"));
+        for (String fund : List.of("NIFTYBEES", "LIQUIDBETF", "CASHIETF", "SBILIQETF", "SBI10YGILT", "GSEC10IETF",
+                "ABSLLIQUID", "LIQUIDBETA", "AONELIQUID", "EBBETF0430")) {
+            assertTrue(MomentumSymbol.looksLikeFund(fund, null), fund);
+        }
+        assertTrue(MomentumSymbol.looksLikeFund("MOM100", "MOTILAL OSWAL NASDAQ 100 ETF"));
+        for (String stock : List.of("RELIANCE", "SWELECTES", "PERNIASPOP", "GILLETTE", "BETA", "M&M")) {
+            assertFalse(MomentumSymbol.looksLikeFund(stock, stock + " LIMITED"), stock);
+        }
         assertTrue(MomentumSymbol.inPriceBand(200, 200, 20000));
         assertTrue(MomentumSymbol.inPriceBand(20000, 200, 20000));
         assertFalse(MomentumSymbol.inPriceBand(199.95, 200, 20000));

@@ -50,9 +50,9 @@ class MomentumUniverseTest {
         KiteConnect kite = mock(KiteConnect.class);
         TickerManager ticker = mock(TickerManager.class);
         when(kite.getInstruments("NSE")).thenReturn(List.of(
-                eq(1, "LIQUID"), eq(2, "THIN"), eq(3, "CHEAP"), eq(4, "EDGE")));
+                eq(1, "ACME"), eq(2, "THIN"), eq(3, "CHEAP"), eq(4, "EDGE")));
         Map<String, Quote> quotes = new HashMap<>();
-        quotes.put("NSE:LIQUID", quote(500, 20_000, 505));    // about 1 crore traded
+        quotes.put("NSE:ACME", quote(500, 20_000, 505));    // about 1 crore traded
         quotes.put("NSE:THIN", quote(500, 1_900, 505));       // about 9.6 lakh traded
         quotes.put("NSE:CHEAP", quote(50, 10_000_000, 51));   // liquid but below the 200 price band
         quotes.put("NSE:EDGE", quote(1000, 1_000, 1000));    // exactly 10 lakh traded
@@ -65,7 +65,7 @@ class MomentumUniverseTest {
         try {
             engine.startOrdersOnlyForTest();
             engine.loadUniverse();
-            assertEquals(Set.of("EDGE", "LIQUID"), engine.universeSymbolsForTest());
+            assertEquals(Set.of("EDGE", "ACME"), engine.universeSymbolsForTest());
             verify(ticker).subscribeTokenFull(new ArrayList<>(List.of(1L, 4L)));
         } finally {
             engine.stopAll();

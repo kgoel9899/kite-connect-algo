@@ -196,9 +196,13 @@ public class MomentumEngine implements TickListener {
         long t0 = clock.getAsLong();
         List<Instrument> nse = kiteConnect.getInstruments("NSE");
         Map<String, Instrument> candidates = new LinkedHashMap<>();
-        int notEq = 0, otherSeries = 0;
+        int notEq = 0, otherSeries = 0, funds = 0;
         for (Instrument inst : nse) {
             if (MomentumSymbol.isTradableEquity(inst.exchange, inst.segment, inst.instrument_type, inst.tradingsymbol)) {
+                if (props.isExcludeFunds() && MomentumSymbol.looksLikeFund(inst.tradingsymbol, inst.name)) {
+                    funds++;
+                    continue;
+                }
                 candidates.put("NSE:" + inst.tradingsymbol, inst);
             } else if ("EQ".equals(inst.instrument_type)) {
                 otherSeries++;
@@ -206,8 +210,8 @@ public class MomentumEngine implements TickListener {
                 notEq++;
             }
         }
-        logger.info("Momentum universe: {} NSE instruments; {} plain EQ stocks kept, {} in other series (-BE, -SM, bonds...) and {} non-equity left out; fetching previous close and circuit limits",
-                nse.size(), candidates.size(), otherSeries, notEq);
+        logger.info("Momentum universe: {} NSE instruments; {} plain EQ stocks kept, {} ETFs and funds, {} in other series (-BE, -SM, bonds...) and {} non-equity left out; fetching previous close and circuit limits",
+                nse.size(), candidates.size(), funds, otherSeries, notEq);
         int noQuote = 0, belowBand = 0, aboveBand = 0, thinVolume = 0, batchNo = 0;
 
         List<String> keys = new ArrayList<>(candidates.keySet());

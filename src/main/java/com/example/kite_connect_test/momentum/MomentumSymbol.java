@@ -22,6 +22,18 @@ public record MomentumSymbol(long token,
         return !tradingSymbol.matches(".*-[A-Z0-9]{2}$");
     }
 
+    /**
+     * ETFs and liquid or gilt funds trade on NSE as EQ but barely move, so momentum leaves them out.
+     * Kite gives no type for them, so this goes by the names: e.g. NIFTYBEES, LIQUIDBETF, CASHIETF,
+     * SBI10YGILT, ABSLLIQUID, or an instrument name with ETF in it.
+     */
+    public static boolean looksLikeFund(String tradingSymbol, String name) {
+        String sym = tradingSymbol == null ? "" : tradingSymbol.toUpperCase();
+        String nm = name == null ? "" : name.toUpperCase();
+        return sym.contains("ETF") || sym.contains("BEES") || sym.contains("LIQUID") || sym.contains("GILT")
+                || nm.matches(".*\\bETF\\b.*");
+    }
+
     public static boolean inPriceBand(double prevClose, double min, double max) {
         return prevClose >= min && prevClose <= max;
     }
