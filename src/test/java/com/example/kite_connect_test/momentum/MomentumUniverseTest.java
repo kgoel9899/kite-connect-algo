@@ -52,10 +52,10 @@ class MomentumUniverseTest {
         when(kite.getInstruments("NSE")).thenReturn(List.of(
                 eq(1, "LIQUID"), eq(2, "THIN"), eq(3, "CHEAP"), eq(4, "EDGE")));
         Map<String, Quote> quotes = new HashMap<>();
-        quotes.put("NSE:LIQUID", quote(500, 200_000, 505));   // about 10 crore traded
-        quotes.put("NSE:THIN", quote(500, 2_000, 505));       // about 10 lakh traded
+        quotes.put("NSE:LIQUID", quote(500, 20_000, 505));    // about 1 crore traded
+        quotes.put("NSE:THIN", quote(500, 900, 505));         // about 4.5 lakh traded
         quotes.put("NSE:CHEAP", quote(50, 10_000_000, 51));   // liquid but below the 200 price band
-        quotes.put("NSE:EDGE", quote(1000, 30_000, 1000));    // exactly 3 crore traded
+        quotes.put("NSE:EDGE", quote(1000, 500, 1000));      // exactly 5 lakh traded
         when(kite.getQuote(any(String[].class))).thenReturn(quotes);
 
         MomentumProperties p = new MomentumProperties();
