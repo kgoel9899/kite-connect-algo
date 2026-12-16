@@ -48,7 +48,7 @@ on only once the logs justify it.
 ## 15-second momentum strategy
 
 Package `momentum`. At 09:55 it picks the NSE stocks whose previous close is between ₹200 and
-₹20,000 and that have traded at least ₹5 lakh so far that day (`momentum.min-traded-value`,
+₹20,000 and that have traded at least ₹10 lakh so far that day (`momentum.min-traded-value`,
 volume times average price), and watches only those for the rest of the day. From 10:00, when a
 stock moves 0.8% inside any rolling 15-second window it buys (up move) or sells short (down move)
 intraday (MIS). The stop starts 2% away and trails in 1% steps: at +1% profit it moves to -1%,

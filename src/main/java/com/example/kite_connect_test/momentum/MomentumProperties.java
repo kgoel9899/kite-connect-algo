@@ -28,7 +28,7 @@ public class MomentumProperties {
     /** The stocks to watch are picked at this time (IST), from what each has traded so far today. */
     private LocalTime selectionTime = LocalTime.of(9, 55);
     /** Rupees a stock must have traded today by the selection time (volume x average price) to be watched. */
-    private double minTradedValue = 500_000;
+    private double minTradedValue = 1_000_000;
 
     // ---- signal ----
     /** Rolling window over which the move is measured. */
