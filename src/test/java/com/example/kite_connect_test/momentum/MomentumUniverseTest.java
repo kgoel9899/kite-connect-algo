@@ -2,7 +2,9 @@ package com.example.kite_connect_test.momentum;
 
 import com.example.kite_connect_test.ticker.TickerManager;
 import com.zerodhatech.kiteconnect.KiteConnect;
+import com.zerodhatech.models.Depth;
 import com.zerodhatech.models.Instrument;
+import com.zerodhatech.models.MarketDepth;
 import com.zerodhatech.models.OHLC;
 import com.zerodhatech.models.Quote;
 import org.junit.jupiter.api.Test;
@@ -34,6 +36,13 @@ class MomentumUniverseTest {
         return i;
     }
 
+    private static Depth depth(double price) {
+        Depth d = new Depth();
+        d.setPrice(price);
+        d.setQuantity(100);
+        return d;
+    }
+
     private static Quote quote(double prevClose, double volume, double avgPrice) {
         Quote q = new Quote();
         q.ohlc = new OHLC();
@@ -42,6 +51,9 @@ class MomentumUniverseTest {
         q.averagePrice = avgPrice;
         q.lowerCircuitLimit = prevClose * 0.8;
         q.upperCircuitLimit = prevClose * 1.2;
+        q.depth = new MarketDepth();
+        q.depth.buy = List.of(depth(avgPrice - 0.05));
+        q.depth.sell = List.of(depth(avgPrice + 0.05));
         return q;
     }
 
@@ -50,12 +62,19 @@ class MomentumUniverseTest {
         KiteConnect kite = mock(KiteConnect.class);
         TickerManager ticker = mock(TickerManager.class);
         when(kite.getInstruments("NSE")).thenReturn(List.of(
-                eq(1, "ACME"), eq(2, "THIN"), eq(3, "CHEAP"), eq(4, "EDGE")));
+                eq(1, "ACME"), eq(2, "THIN"), eq(3, "CHEAP"), eq(4, "EDGE"), eq(5, "WIDE"), eq(6, "LOCKED")));
         Map<String, Quote> quotes = new HashMap<>();
         quotes.put("NSE:ACME", quote(500, 20_000, 505));    // about 1 crore traded
         quotes.put("NSE:THIN", quote(500, 1_900, 505));       // about 9.6 lakh traded
         quotes.put("NSE:CHEAP", quote(50, 10_000_000, 51));   // liquid but below the 200 price band
         quotes.put("NSE:EDGE", quote(1000, 1_000, 1000));    // exactly 10 lakh traded
+        Quote wide = quote(500, 20_000, 505);                  // liquid, but 504 bid / 506 ask is a 0.4% gap
+        wide.depth.buy = List.of(depth(504));
+        wide.depth.sell = List.of(depth(506));
+        quotes.put("NSE:WIDE", wide);
+        Quote locked = quote(500, 20_000, 505);                // at its circuit: nobody selling
+        locked.depth.sell = List.of();
+        quotes.put("NSE:LOCKED", locked);
         when(kite.getQuote(any(String[].class))).thenReturn(quotes);
 
         MomentumProperties p = new MomentumProperties();
@@ -70,6 +89,13 @@ class MomentumUniverseTest {
         } finally {
             engine.stopAll();
         }
+    }
+
+    @Test
+    void spreadIsPercentOfMidpoint() {
+        assertEquals(0.2, MomentumSymbol.spreadPct(499.5, 500.5), 1e-9);
+        assertEquals(true, Double.isNaN(MomentumSymbol.spreadPct(0, 500)));
+        assertEquals(true, Double.isNaN(MomentumSymbol.spreadPct(500, 0)));
     }
 
     @Test

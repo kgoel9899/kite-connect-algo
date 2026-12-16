@@ -121,7 +121,37 @@
     </div>
 </div>
 
+<!-- Momentum trades (15-second momentum strategy, paper or live) -->
+<div class="container mt-20">
+    <div class="panel flex-2">
+        <h2>
+            Momentum Trades
+            <span class="refresh-icon" onclick="loadMomentumTrades()" title="Refresh">🔄</span>
+        </h2>
+        <div id="momentumSummary">Loading...</div>
+        <div>
+            <table id="momentumLog">
+                <thead>
+                <tr>
+                    <th>Time</th>
+                    <th>Stock</th>
+                    <th>Side</th>
+                    <th>Qty</th>
+                    <th>Entry</th>
+                    <th>Stop</th>
+                    <th>Last / Exit</th>
+                    <th>Status</th>
+                    <th>PnL</th>
+                </tr>
+                </thead>
+                <tbody></tbody>
+            </table>
+        </div>
+    </div>
+</div>
+
 <script src="js/script.js"></script>
+<script src="js/momentum.js"></script>
 
 </body>
 </html>

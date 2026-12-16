@@ -212,7 +212,7 @@ public class MomentumEngine implements TickListener {
         }
         logger.info("Momentum universe: {} NSE instruments; {} plain EQ stocks kept, {} ETFs and funds, {} in other series (-BE, -SM, bonds...) and {} non-equity left out; fetching previous close and circuit limits",
                 nse.size(), candidates.size(), funds, otherSeries, notEq);
-        int noQuote = 0, belowBand = 0, aboveBand = 0, thinVolume = 0, batchNo = 0;
+        int noQuote = 0, belowBand = 0, aboveBand = 0, thinVolume = 0, wideSpread = 0, batchNo = 0;
         double minTraded = scaledMinTradedValue(nowIst());
         if (minTraded > props.getMinTradedValue()) {
             logger.info("Momentum universe: picking stocks late, at {}, so the traded-value bar is scaled from {} to {} rupees",
@@ -243,6 +243,15 @@ public class MomentumEngine implements TickListener {
                     }
                     continue;
                 }
+                double spread = spreadPct(q);
+                if (Double.isNaN(spread) || spread > props.getMaxSpreadPct()) {
+                    wideSpread++;
+                    if (props.getTraceSymbols().contains(inst.tradingsymbol)) {
+                        logger.info("TRACE {}: left out, buy-sell gap {}% (allowed {}%)", inst.tradingsymbol,
+                                Double.isNaN(spread) ? "n/a" : String.format("%.3f", spread), props.getMaxSpreadPct());
+                    }
+                    continue;
+                }
                 MomentumSymbol sym = new MomentumSymbol(inst.instrument_token, inst.tradingsymbol,
                         inst.tick_size, prevClose, q.lowerCircuitLimit, q.upperCircuitLimit, nextShard++ % shardCount);
                 universe.put(inst.instrument_token, sym);
@@ -255,10 +264,10 @@ public class MomentumEngine implements TickListener {
                     batchNo, batch.length, clock.getAsLong() - q0, universe.size());
             Thread.sleep(1100); // quote endpoint allows about one call a second
         }
-        logger.info("Momentum universe: {} stocks with previous close between {} and {} that traded at least {} rupees by {}; "
-                        + "left out {} below, {} above, {} that traded less, {} with no quote",
+        logger.info("Momentum universe: {} stocks with previous close between {} and {} that traded at least {} rupees by {} "
+                        + "with a buy-sell gap of at most {}%; left out {} below, {} above, {} that traded less, {} with a wider gap, {} with no quote",
                 universe.size(), props.getMinPrevClose(), props.getMaxPrevClose(), Math.round(minTraded),
-                nowIst().withNano(0), belowBand, aboveBand, thinVolume, noQuote);
+                nowIst().withNano(0), props.getMaxSpreadPct(), belowBand, aboveBand, thinVolume, wideSpread, noQuote);
         long now0 = clock.getAsLong();
         for (Long token : universe.keySet()) lastTickAt.put(token, new AtomicLong(now0));
         List<Long> tokens = new ArrayList<>(universe.keySet());
@@ -292,6 +301,12 @@ public class MomentumEngine implements TickListener {
         long now = java.time.Duration.between(open, at).toMinutes();
         if (base <= 0 || now <= base) return props.getMinTradedValue();
         return props.getMinTradedValue() * now / base;
+    }
+
+    private static double spreadPct(Quote q) {
+        if (q.depth == null || q.depth.buy == null || q.depth.sell == null
+                || q.depth.buy.isEmpty() || q.depth.sell.isEmpty()) return Double.NaN;
+        return MomentumSymbol.spreadPct(q.depth.buy.get(0).getPrice(), q.depth.sell.get(0).getPrice());
     }
 
     /** For tests: add stocks without calling Kite. */

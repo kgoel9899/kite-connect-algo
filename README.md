@@ -50,7 +50,9 @@ on only once the logs justify it.
 Package `momentum`. At 09:55 it picks the NSE stocks whose previous close is between ₹200 and
 ₹20,000 and that have traded at least ₹10 lakh so far that day (`momentum.min-traded-value`,
 volume times average price), and watches only those for the rest of the day. ETFs and liquid
-or gilt funds are left out (`momentum.exclude-funds`). From 10:00, when a
+or gilt funds are left out (`momentum.exclude-funds`), and so is any stock whose best buy and
+best sell price are more than 0.25% apart at 09:55 (`momentum.max-spread-pct`). The app's page
+shows momentum's trades in a Momentum Trades table under Trade History. From 10:00, when a
 stock moves 0.8% inside any rolling 15-second window it buys (up move) or sells short (down move)
 intraday (MIS). The stop starts 2% away and trails in 1% steps: at +1% profit it moves to -1%,
 at +2% to cost, at +3% to +1%, and so on. New momentum trades stop at 15:15 and everything is

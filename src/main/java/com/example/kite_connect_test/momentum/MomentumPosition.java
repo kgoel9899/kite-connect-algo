@@ -61,10 +61,11 @@ public final class MomentumPosition {
     public synchronized MomentumPositionView view() {
         return new MomentumPositionView(id, symbol.tradingSymbol(), isLong ? "BUY" : "SELL", qty,
                 entryPrice, stopPct, stopTrigger, lastPrice, exitPrice, status.name(), exitReason,
-                Math.round(pnl() * 100) / 100.0, live);
+                Math.round(pnl() * 100) / 100.0, live, openedAtMillis > 0 ? openedAtMillis : signalAtMillis, closedAtMillis);
     }
 
     public record MomentumPositionView(String id, String symbol, String side, int qty, double entryPrice,
                                        double stopPct, double stopTrigger, double lastPrice, double exitPrice,
-                                       String status, String exitReason, double pnl, boolean live) {}
+                                       String status, String exitReason, double pnl, boolean live,
+                                       long openedAtMillis, long closedAtMillis) {}
 }

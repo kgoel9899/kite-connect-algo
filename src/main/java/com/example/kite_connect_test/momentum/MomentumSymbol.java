@@ -34,6 +34,15 @@ public record MomentumSymbol(long token,
                 || nm.matches(".*\\bETF\\b.*");
     }
 
+    /**
+     * Gap between the best sell and best buy price, as a percent of their midpoint. NaN when either
+     * side of the order book is empty, e.g. a stock locked at its circuit limit.
+     */
+    public static double spreadPct(double bestBid, double bestAsk) {
+        if (bestBid <= 0 || bestAsk <= 0 || bestAsk < bestBid) return Double.NaN;
+        return (bestAsk - bestBid) / ((bestAsk + bestBid) / 2) * 100;
+    }
+
     public static boolean inPriceBand(double prevClose, double min, double max) {
         return prevClose >= min && prevClose <= max;
     }
