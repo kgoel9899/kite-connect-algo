@@ -63,7 +63,14 @@ their own timings.
 
 **It starts in paper mode** (`momentum.live=false`): signals, sizing and trailing all run and
 are written to `logs/momentum-*.csv`, but no order is sent. Set `momentum.live=true` only after
-checking the paper results and the settings in `application.properties`.
+checking the paper results and the settings in `application.properties`. The page's
+**Enable momentum trading in real life** button does the same for the running app: new trades
+place real orders until you press it again or the app restarts. Trades already open keep their
+mode.
+
+Real orders go through the same `StrategyUtil.placeRealLimitOrder` and `placeRealSLOrder` as the
+other strategies, tagged `momentum`. Entry and exit are limit orders and the stop is an SL-limit;
+trailing a stop and re-pricing an exit modify those orders in `KiteMomentumBroker`.
 
 How ticks flow:
 

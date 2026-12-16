@@ -1,0 +1,2 @@
+2026-12-16 15:26:57.689 [main] INFO  c.e.k.momentum.MomentumEngine - Momentum strategy ready: PAPER mode, 4 shards, ring of 65536 slots, 0.8% in 15s, stop 2.0% trailing every 1.0%
+2026-12-16 15:27:23.259 [main] INFO  c.e.k.momentum.MomentumEngine - Momentum strategy ready: PAPER mode, 4 shards, ring of 65536 slots, 0.8% in 15s, stop 2.0% trailing every 1.0%

@@ -54,6 +54,9 @@ public class StrategyUtil {
         return params;
     }
     public static String placeRealSLOrder(LegItem leg, boolean intraday, double slTrigger, KiteConnect kiteConnect) {
+        return placeRealSLOrder(leg, intraday, slTrigger, slTrigger, null, kiteConnect);
+    }
+    public static String placeRealSLOrder(LegItem leg, boolean intraday, double slTrigger, double slLimit, String tag, KiteConnect kiteConnect) {
         OrderParams params = new OrderParams();
         params.exchange = leg.getExchange();
         params.tradingsymbol = leg.getSymbol();
@@ -63,9 +66,10 @@ public class StrategyUtil {
         if(intraday) params.product = Constants.PRODUCT_MIS;
         else params.product = Constants.PRODUCT_NRML;
         params.triggerPrice = slTrigger;
-        params.price = slTrigger;
+        params.price = slLimit;
         params.quantity = leg.getQty();
         params.validity = Constants.VALIDITY_DAY;
+        if(tag != null) params.tag = tag;
         try {
             Order response = kiteConnect.placeOrder(params, Constants.VARIETY_REGULAR);
             return response.orderId;
@@ -78,6 +82,12 @@ public class StrategyUtil {
                                              boolean isBuy, boolean intraday,
                                              double limitPrice, int qty,
                                              KiteConnect kiteConnect) {
+        return placeRealLimitOrder(exchange, tradingSymbol, isBuy, intraday, limitPrice, qty, null, kiteConnect);
+    }
+    public static String placeRealLimitOrder(String exchange, String tradingSymbol,
+                                             boolean isBuy, boolean intraday,
+                                             double limitPrice, int qty, String tag,
+                                             KiteConnect kiteConnect) {
         OrderParams params = new OrderParams();
         params.exchange = exchange;
         params.tradingsymbol = tradingSymbol;
@@ -88,6 +98,7 @@ public class StrategyUtil {
         params.price = limitPrice;
         params.quantity = qty;
         params.validity = Constants.VALIDITY_DAY;
+        if(tag != null) params.tag = tag;
         try {
             Order response = kiteConnect.placeOrder(params, Constants.VARIETY_REGULAR);
             return response.orderId;

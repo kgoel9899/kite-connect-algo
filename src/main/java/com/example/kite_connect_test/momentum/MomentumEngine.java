@@ -98,6 +98,8 @@ public class MomentumEngine implements TickListener {
     private volatile boolean universeLoaded = false;
     private final java.util.concurrent.atomic.AtomicBoolean universeLoading = new java.util.concurrent.atomic.AtomicBoolean();
     private volatile long lastUniverseAttemptAt = 0;
+    /** True once live trading has been on today, so order updates for live trades are still handled after a switch back to paper. */
+    private volatile boolean liveUsed = false;
 
     private int shardCount;
     private Disruptor<TickEvent> disruptor;
@@ -119,6 +121,7 @@ public class MomentumEngine implements TickListener {
         this.broker = new LoggingBroker(broker, stats, clockMillis);
         this.journal = journal;
         this.clock = clockMillis;
+        this.liveUsed = props.isLive();
     }
 
     // ------------------------------------------------------------------ lifecycle
@@ -910,7 +913,7 @@ public class MomentumEngine implements TickListener {
 
     @Override
     public void onOrderUpdate(Order o) {
-        if (!props.isEnabled() || !props.isLive() || o == null || o.orderId == null) return;
+        if (!props.isEnabled() || !liveUsed || o == null || o.orderId == null) return;
         MomentumPosition pos = byOrderId.get(o.orderId);
         if (pos == null) {
             if (KiteMomentumBroker.TAG.equalsIgnoreCase(o.tag)) {
@@ -1195,6 +1198,13 @@ public class MomentumEngine implements TickListener {
         paused = true;
         pauseReason = reason;
         logger.warn("Momentum entries paused: {}", reason);
+    }
+
+    /** Switch new momentum trades between paper and real orders. Trades already open keep their mode. */
+    public void setLive(boolean live) {
+        if (live) liveUsed = true;
+        props.setLive(live);
+        logger.warn("Momentum: new trades are now {}", live ? "LIVE (real orders)" : "PAPER");
     }
 
     public void resume() {

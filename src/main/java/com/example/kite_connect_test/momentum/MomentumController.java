@@ -39,6 +39,13 @@ public class MomentumController {
         return engine.status();
     }
 
+    /** The page's "Enable momentum trading in real life" button. Starts as momentum.live (false) after every restart. */
+    @PostMapping("/live")
+    public Map<String, Object> live(@RequestParam boolean enabled) {
+        engine.setLive(enabled);
+        return engine.status();
+    }
+
     @PostMapping("/exit/{id}")
     public ResponseEntity<String> exit(@PathVariable String id) {
         return engine.exitOne(id, "exited from the API")

@@ -29,6 +29,7 @@ async function loadMomentumTrades() {
   try {
     const [statusRes, posRes] = await Promise.all([fetch('/api/momentum/status'), fetch('/api/momentum/positions')]);
     const status = await statusRes.json();
+    setMomentumLiveButton(status.mode === 'live');
     const positions = await posRes.json();
 
     let total = 0;
@@ -68,3 +69,29 @@ async function loadMomentumTrades() {
 
 loadMomentumTrades();
 setInterval(loadMomentumTrades, 5000);
+
+// "Enable momentum trading in real life" button. Momentum starts in paper mode after every restart.
+function setMomentumLiveButton(live) {
+  const btn = document.getElementById('momentumLive');
+  if (!btn) return;
+  btn.dataset.live = live ? 'true' : 'false';
+  btn.textContent = live ? 'Switch momentum back to paper trading' : 'Enable momentum trading in real life';
+}
+
+function toggleMomentumLive() {
+  const btn = document.getElementById('momentumLive');
+  const goLive = btn.dataset.live !== 'true';
+  if (goLive && !confirm('New momentum trades will place REAL orders in your Kite account. Enable it?')) return;
+  btn.disabled = true;
+  fetch('/api/momentum/live?enabled=' + goLive, { method: 'POST' })
+    .then(res => {
+      if (!res.ok) return res.text().then(msg => { throw new Error(msg || res.status); });
+      return res.json();
+    })
+    .then(status => {
+      setMomentumLiveButton(status.mode === 'live');
+      alert(status.mode === 'live' ? 'Momentum is now trading for real.' : 'Momentum is back to paper trading.');
+    })
+    .catch(err => alert('Error: ' + err.message))
+    .finally(() => { btn.disabled = false; });
+}

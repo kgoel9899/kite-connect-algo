@@ -18,7 +18,7 @@ public class MomentumProperties {
     /** Load the universe and watch ticks at all. */
     private boolean enabled = true;
     /** false = paper: every fill is simulated and nothing is sent to Kite. */
-    private boolean live = false;
+    private volatile boolean live = false;
 
     // ---- universe ----
     /** Previous day's close must be at least this (rupees). */
