@@ -104,6 +104,8 @@ public class MomentumProperties {
     private long queueLagWarnMillis = 250;
     /** During market hours, a stock with no tick for this long is reported as silent. */
     private int silentSymbolSeconds = 60;
+    /** Treat a silent stock as illiquid: unsubscribe it for the day and close any trade open in it. */
+    private boolean dropSilentStocks = true;
     /** A move between two consecutive ticks at least this big is logged as a jump (ticks may have been skipped). */
     private double jumpPct = 0.5;
     /** Moves of at least this share of move-pct that did not trigger are logged at DEBUG as near misses. */

@@ -1087,12 +1087,16 @@ public class MomentumEngine implements TickListener {
         if (!inMarketHours()) return;
         long limit = props.getSilentSymbolSeconds() * 1000L;
         List<String> newlySilent = new ArrayList<>();
+        List<Long> newlySilentTokens = new ArrayList<>();
         for (Map.Entry<Long, AtomicLong> e : lastTickAt.entrySet()) {
             long quiet = nowMs - e.getValue().get();
             MomentumSymbol sym = universe.get(e.getKey());
             String name = sym == null ? String.valueOf(e.getKey()) : sym.tradingSymbol();
             if (quiet >= limit) {
-                if (silent.add(e.getKey())) newlySilent.add(name);
+                if (silent.add(e.getKey())) {
+                    newlySilent.add(name);
+                    newlySilentTokens.add(e.getKey());
+                }
             } else if (silent.remove(e.getKey())) {
                 logger.debug("Momentum: {} is ticking again", name);
             }
@@ -1102,6 +1106,47 @@ public class MomentumEngine implements TickListener {
                     props.getSilentSymbolSeconds(), silent.size(),
                     newlySilent.size() > 50 ? String.join(" ", newlySilent.subList(0, 50)) + " ..." : String.join(" ", newlySilent));
         }
+        if (props.isDropSilentStocks() && !newlySilentTokens.isEmpty()) dropSilent(newlySilentTokens);
+    }
+
+    /**
+     * A stock that sent no tick for a minute is treated as illiquid: any trade open in it is closed,
+     * and it is unsubscribed and left out for the rest of the day. If the WebSocket is down, or more
+     * than half the stocks went quiet together, the feed is at fault, not the stocks, so nothing is dropped.
+     */
+    void dropSilent(List<Long> tokens) {
+        if (!wsConnected()) return;
+        if (silent.size() * 2 > lastTickAt.size()) {
+            logger.warn("Momentum: {} of {} stocks are silent at once; looks like a feed problem, so none are dropped",
+                    silent.size(), lastTickAt.size());
+            return;
+        }
+        List<String> names = new ArrayList<>();
+        ArrayList<Long> unsub = new ArrayList<>();
+        for (Long token : tokens) {
+            MomentumSymbol sym = universe.get(token);
+            if (sym == null) continue;
+            MomentumPosition pos = openByToken.get(token);
+            if (pos != null) {
+                logger.info("Momentum {}: closing {} because it sent no tick for {}s", pos.id, sym.tradingSymbol(),
+                        props.getSilentSymbolSeconds());
+                exit(pos, "no ticks for " + props.getSilentSymbolSeconds() + "s");
+            }
+            blockedForDay.add(token);
+            universe.remove(token);
+            lastTickAt.remove(token);
+            silent.remove(token);
+            unsub.add(token);
+            names.add(sym.tradingSymbol());
+        }
+        if (unsub.isEmpty()) return;
+        try {
+            tickerManager.unsubscribeToken(unsub, true);
+        } catch (Exception e) {
+            logger.warn("Momentum: could not unsubscribe silent stocks ({})", e.getMessage());
+        }
+        logger.info("Momentum: dropped {} illiquid stocks for the day, {} left: {}", names.size(), universe.size(),
+                String.join(" ", names));
     }
 
     private boolean wsConnected() {
