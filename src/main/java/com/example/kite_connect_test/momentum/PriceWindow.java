@@ -76,6 +76,22 @@ public final class PriceWindow {
         return size;
     }
 
+    /** Lowest price in the window, for logs. NaN when empty. */
+    public double min() {
+        if (size == 0) return Double.NaN;
+        double m = Double.MAX_VALUE;
+        for (int i = 0; i < size; i++) m = Math.min(m, prices[(head + i) % prices.length]);
+        return m;
+    }
+
+    /** Highest price in the window, for logs. NaN when empty. */
+    public double max() {
+        if (size == 0) return Double.NaN;
+        double m = -Double.MAX_VALUE;
+        for (int i = 0; i < size; i++) m = Math.max(m, prices[(head + i) % prices.length]);
+        return m;
+    }
+
     private void evictOlderThan(long cutoff) {
         while (size > 0 && times[head] < cutoff) {
             head = (head + 1) % times.length;

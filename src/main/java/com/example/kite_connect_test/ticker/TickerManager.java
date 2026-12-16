@@ -35,6 +35,10 @@ public class TickerManager {
     private final ExecutorService kiteOrderProcessor = Executors.newSingleThreadExecutor(); // Ensures 1-at-a-time
     private static final Logger logger = LoggerFactory.getLogger(TickerManager.class);
     private boolean initialized = false;
+    private volatile boolean connected = false;
+    private volatile long disconnectedAt = 0;
+    private volatile long connectCount = 0;
+    private volatile long lastTickFrameAt = 0;
 
     @Autowired
     private CandleService candleService;
@@ -44,6 +48,15 @@ public class TickerManager {
 
         ticker.setOnConnectedListener(() -> {
             logger.trace("Ticker connected");
+            connected = true;
+            connectCount++;
+            if (disconnectedAt > 0) {
+                logger.warn("Ticker reconnected after {} ms without ticks ({} connects today, {} tokens subscribed); ticks in that gap were not received",
+                        System.currentTimeMillis() - disconnectedAt, connectCount, subscribedTokens.size());
+                disconnectedAt = 0;
+            } else {
+                logger.info("Ticker connected");
+            }
             if (!initialized) {
                 initialized = true;
 //                LocalTime now = LocalTime.now(ZoneId.of("Asia/Kolkata"));
@@ -95,7 +108,33 @@ public class TickerManager {
             }
         });
 
+        ticker.setOnDisconnectedListener(() -> {
+            connected = false;
+            if (disconnectedAt == 0) disconnectedAt = System.currentTimeMillis();
+            long lastTickAgo = lastTickFrameAt == 0 ? -1 : System.currentTimeMillis() - lastTickFrameAt;
+            logger.warn("Ticker disconnected ({} tokens subscribed, last ticks {} ms ago); the SDK will try to reconnect",
+                    subscribedTokens.size(), lastTickAgo);
+        });
+
+        ticker.setOnErrorListener(new com.zerodhatech.ticker.OnError() {
+            @Override
+            public void onError(Exception exception) {
+                logger.error("Ticker error", exception);
+            }
+
+            @Override
+            public void onError(KiteException kiteException) {
+                logger.error("Ticker Kite error {}: {}", kiteException.code, kiteException.message);
+            }
+
+            @Override
+            public void onError(String error) {
+                logger.error("Ticker error: {}", error);
+            }
+        });
+
         ticker.setOnTickerArrivalListener(ticks -> {
+            lastTickFrameAt = System.currentTimeMillis();
             // raw consumers (the momentum ring buffer) go first and only copy the ticks
             for (Consumer<List<Tick>> c : rawTickConsumers) {
                 try {
@@ -189,6 +228,23 @@ public class TickerManager {
             ticker.subscribe(newTokens);
             ticker.setMode(newTokens, KiteTicker.modeLTP);
         }
+    }
+
+    /** Full mode carries the exchange timestamp and volume, which the momentum logs need to spot late ticks. */
+    public void subscribeTokenFull(ArrayList<Long> tokens) {
+        ArrayList<Long> newTokens = tokens.stream()
+                .filter(subscribedTokens::add)
+                .peek(token -> latestTicks.computeIfAbsent(token, t -> new MyOHLC()))
+                .collect(Collectors.toCollection(ArrayList::new));
+        if (!newTokens.isEmpty()) {
+            ticker.subscribe(newTokens);
+            ticker.setMode(newTokens, KiteTicker.modeFull);
+            logger.info("Subscribed {} tokens in full mode ({} subscribed in all)", newTokens.size(), subscribedTokens.size());
+        }
+    }
+
+    public boolean isConnected() {
+        return connected;
     }
 
     public void subscribeTokenQuote(ArrayList<Long> tokens, boolean shouldConvertToLTP) {

@@ -81,4 +81,27 @@ public class MomentumProperties {
     private int ringBufferSize = 65536;
     /** Folder for the signal and trade CSV files. */
     private String logDir = "logs";
+
+    // ---- logging and diagnostics ----
+    /**
+     * WebSocket mode for the momentum stocks. "full" carries the exchange timestamp, so late
+     * ticks can be measured; "ltp" is lighter but has no timestamp at all.
+     */
+    private String tickMode = "full";
+    /** How often the one-line health summary is logged. */
+    private int heartbeatSeconds = 10;
+    /** A tick whose exchange timestamp is this much older than its arrival is counted as late. */
+    private long lateTickMillis = 2000;
+    /** A tick that waited this long in the ring buffer before a shard handled it is logged. */
+    private long queueLagWarnMillis = 250;
+    /** During market hours, a stock with no tick for this long is reported as silent. */
+    private int silentSymbolSeconds = 60;
+    /** A move between two consecutive ticks at least this big is logged as a jump (ticks may have been skipped). */
+    private double jumpPct = 0.5;
+    /** Moves of at least this share of move-pct that did not trigger are logged at DEBUG as near misses. */
+    private double nearMissFraction = 0.75;
+    /** Candle length written to momentum-candles-&lt;date&gt;.csv. 0 turns candles off. */
+    private int candleSeconds = 60;
+    /** Every tick of these symbols is logged, with the window's min and max. Comma-separated, e.g. RELIANCE,TCS */
+    private java.util.Set<String> traceSymbols = new java.util.HashSet<>();
 }

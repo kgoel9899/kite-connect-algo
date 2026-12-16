@@ -69,6 +69,14 @@ public class MomentumJournal {
         append("momentum-trades", "time,id,symbol,side,qty,signal_price,entry,exit,best_profit_pct,pnl,exit_reason,mode", line);
     }
 
+    /** One row per finished candle per stock, for checking the tick feed against a chart afterwards. */
+    public void candle(MomentumSymbol s, CandleBuilder.Candle c) {
+        String start = java.time.Instant.ofEpochMilli(c.startMillis()).atZone(IST).toLocalTime().toString();
+        String line = String.join(",", start, s.tradingSymbol(), fmt(c.open()), fmt(c.high()), fmt(c.low()), fmt(c.close()),
+                String.valueOf(c.volume()), String.valueOf(c.ticks()));
+        append("momentum-candles", "start,symbol,open,high,low,close,volume,ticks", line);
+    }
+
     private void append(String name, String header, String line) {
         if (writer.isShutdown()) {
             logger.info("{} (journal closed): {}", name, line);

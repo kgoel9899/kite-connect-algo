@@ -1,12 +1,57 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!--to print IST on aws-->
 <configuration>
+    <springProperty scope="context" name="MOMENTUM_LOG_DIR" source="momentum.log-dir" defaultValue="logs"/>
+
     <appender name="STDOUT" class="ch.qos.logback.core.ConsoleAppender">
         <encoder>
             <!-- Force IST formatting -->
             <pattern>%d{yyyy-MM-dd HH:mm:ss.SSS, Asia/Kolkata} [%thread] %-5level %logger{36} - %msg%n</pattern>
         </encoder>
     </appender>
+
+    <!-- The momentum strategy's INFO and above also go to the console (app.log on EC2). -->
+    <appender name="MOMENTUM_CONSOLE" class="ch.qos.logback.core.ConsoleAppender">
+        <filter class="ch.qos.logback.classic.filter.ThresholdFilter">
+            <level>INFO</level>
+        </filter>
+        <encoder>
+            <pattern>%d{yyyy-MM-dd HH:mm:ss.SSS, Asia/Kolkata} [%thread] %-5level %logger{36} - %msg%n</pattern>
+        </encoder>
+    </appender>
+
+    <!-- Everything from the momentum strategy, DEBUG included (late ticks, near misses, order queue timings),
+         in its own file under momentum.log-dir. The start Lambda uploads that folder to S3 at shutdown. -->
+    <appender name="MOMENTUM_FILE" class="ch.qos.logback.core.rolling.RollingFileAppender">
+        <file>${MOMENTUM_LOG_DIR}/momentum.log</file>
+        <rollingPolicy class="ch.qos.logback.core.rolling.SizeAndTimeBasedRollingPolicy">
+            <fileNamePattern>${MOMENTUM_LOG_DIR}/momentum-%d{yyyy-MM-dd, Asia/Kolkata}.%i.log</fileNamePattern>
+            <maxFileSize>200MB</maxFileSize>
+            <maxHistory>7</maxHistory>
+            <totalSizeCap>2GB</totalSizeCap>
+        </rollingPolicy>
+        <encoder>
+            <pattern>%d{yyyy-MM-dd HH:mm:ss.SSS, Asia/Kolkata} [%thread] %-5level %logger{36} - %msg%n</pattern>
+        </encoder>
+    </appender>
+
+    <!-- Writing the file off the hot path, so a slow disk never holds up a shard thread. Never drops WARN/ERROR. -->
+    <appender name="MOMENTUM_ASYNC" class="ch.qos.logback.classic.AsyncAppender">
+        <queueSize>8192</queueSize>
+        <discardingThreshold>0</discardingThreshold>
+        <neverBlock>false</neverBlock>
+        <appender-ref ref="MOMENTUM_FILE"/>
+    </appender>
+
+    <logger name="com.example.kite_connect_test.momentum" level="DEBUG" additivity="false">
+        <appender-ref ref="MOMENTUM_CONSOLE"/>
+        <appender-ref ref="MOMENTUM_ASYNC"/>
+    </logger>
+    <!-- Connect, disconnect and reconnect lines from the WebSocket also go to the momentum file. -->
+    <logger name="com.example.kite_connect_test.ticker.TickerManager" additivity="true">
+        <appender-ref ref="MOMENTUM_ASYNC"/>
+    </logger>
+
     <root level="TRACE">
         <appender-ref ref="STDOUT" />
     </root>

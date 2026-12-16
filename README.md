@@ -92,6 +92,37 @@ each, so one key is enough. Orders are limited to 10 a second, 400 a minute and 
 per account, shared with the other strategies. Since 1 April 2026 API orders must come from a
 static IP registered with Kite, so the EC2 instance needs an Elastic IP.
 
+### Momentum logs
+
+Everything the momentum strategy logs goes to `logs/momentum.log` (DEBUG and up, rolled daily and at 200 MB),
+and its INFO and up also goes to the console, so it lands in `app.log` on EC2. The start Lambda already
+uploads the `logs/` folder to S3 at shutdown. Search the file for these prefixes:
+
+| Look for | What it tells you |
+|---|---|
+| `Momentum heartbeat` | Every 10 s: WebSocket up or down, ticks and frames received, ticks handled, ring backlog, worst queue lag, worst exchange delay, late ticks, price jumps, silent stocks, orders queued, open trades, P&L. A WARN heartbeat means no ticks arrived in market hours or the socket is down. |
+| `Ticker connected / disconnected / reconnected` | Socket drops and how long the gap was. Ticks in that gap are never sent again. |
+| `Momentum universe` | How many NSE stocks were kept and why the rest were left out, quote batch timings, shard sizes. |
+| `late tick` (DEBUG) | A tick that arrived more than `late-tick-millis` after its exchange time (once a minute per stock). Needs `tick-mode=full`. |
+| `out-of-order tick` (DEBUG) | A tick older than the last one seen for that stock. |
+| `Momentum jump` | A move of `jump-pct` or more between two ticks of one stock, the usual sign of ticks that never arrived (Kite has no sequence numbers). |
+| `sent no tick for` / `ticking again` | Stocks silent for `silent-symbol-seconds` in market hours, and when they come back. |
+| `waited ... ms in the ring` | A shard fell behind by more than `queue-lag-warn-millis`. |
+| `Momentum SIGNAL` | A 0.8% move: from, to, the window's min and max and how many ticks it held. |
+| `near miss` (DEBUG) | A move that reached `near-miss-fraction` of the threshold but did not signal, for tuning. |
+| `signal skipped` | Why a signal did not become a trade (hours, limits, already traded, paused). |
+| `PAPER: would place` | What paper mode would have sent. |
+| `Kite place / modify / cancel` | Each Kite call with its result and how long it took (WARN over 1 s). |
+| `Order request ... waited` | Time an order spent in the queue and in the rate limiter. |
+| `order update` | Every Kite update for a momentum order: status, fill, average, rejection reason. |
+| `stop moved` / `asking to move the stop` | Trailing steps. |
+| `closed at` | Exit price, reason, best profit, time held, trade P&L and day P&L. |
+| `TRACE <symbol>` | Every tick, window and candle for the stocks in `momentum.trace-symbols`. |
+
+Next to the log, `momentum-candles-<date>.csv` holds one row per stock per `candle-seconds` candle
+(open, high, low, close, volume, tick count), so the feed can be checked against a Kite chart.
+`GET /api/momentum/status` returns the same counters for the whole day.
+
 ## Architecture
 
 Ticks arrive on one WebSocket and fan out from a single point; orders leave through a single

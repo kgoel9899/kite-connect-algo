@@ -33,8 +33,14 @@ public final class OrderDispatcher implements AutoCloseable {
     private final ExecutorService workers;
     private final Thread dispatcher;
     private volatile boolean running = true;
+    private final MomentumStats stats;
 
     public OrderDispatcher(OrderRateLimiter limiter, int workerThreads, LongSupplier clockMillis) {
+        this(limiter, workerThreads, clockMillis, null);
+    }
+
+    public OrderDispatcher(OrderRateLimiter limiter, int workerThreads, LongSupplier clockMillis, MomentumStats stats) {
+        this.stats = stats;
         this.limiter = limiter;
         this.clock = clockMillis;
         this.workers = Executors.newFixedThreadPool(Math.max(1, workerThreads), named("momentum-order-"));
@@ -48,6 +54,7 @@ public final class OrderDispatcher implements AutoCloseable {
 
     public void submit(Priority priority, String label, long maxAgeMillis, Runnable work, Runnable onDropped) {
         queue.add(new Task(priority, seq.incrementAndGet(), clock.getAsLong(), maxAgeMillis, label, work, onDropped));
+        logger.debug("Order request {} queued ({} priority, {} waiting)", label, priority, queue.size());
     }
 
     public int queued() {
@@ -63,12 +70,25 @@ public final class OrderDispatcher implements AutoCloseable {
                     if (t.onDropped != null) t.onDropped.run();
                     continue;
                 }
+                long beforeLimit = clock.getAsLong();
                 limiter.acquire();
+                long dequeuedAt = clock.getAsLong();
+                long rateWait = dequeuedAt - beforeLimit;
+                long queuedFor = dequeuedAt - t.enqueuedAt;
+                if (stats != null) MomentumStats.max(stats.intervalMaxOrderWait, queuedFor);
+                if (queuedFor > 1_000) {
+                    logger.warn("Order request {} waited {} ms before sending ({} ms of it for the rate limit, {} still queued)",
+                            t.label, queuedFor, rateWait, queue.size());
+                } else if (rateWait > 0) {
+                    logger.info("Order request {} held {} ms by the rate limit", t.label, rateWait);
+                }
                 workers.execute(() -> {
+                    long start = clock.getAsLong();
                     try {
                         t.work.run();
+                        logger.debug("Order request {} done: queued {} ms, ran {} ms", t.label, queuedFor, clock.getAsLong() - start);
                     } catch (Throwable e) {
-                        logger.error("Order request {} failed", t.label, e);
+                        logger.error("Order request {} failed after {} ms", t.label, clock.getAsLong() - start, e);
                     }
                 });
             } catch (InterruptedException e) {
