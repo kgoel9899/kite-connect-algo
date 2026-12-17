@@ -32,6 +32,7 @@ class MomentumBreakoutEntryTest {
     private final AtomicLong clock = new AtomicLong(TEN_AM);
     private MomentumEngine engine;
     private MomentumEngineTest.FakeBroker broker;
+    private int maxOpen = 5;
 
     private MomentumEngine engine(boolean live) {
         return engine(live, null);
@@ -42,6 +43,7 @@ class MomentumBreakoutEntryTest {
         p.setLogDir(tmp.toString());
         p.setLive(live);
         p.setExcludeListingDay(false);
+        p.setMaxOpenPositions(maxOpen);
         broker = new MomentumEngineTest.FakeBroker();
         engine = new MomentumEngine(p, ticker, null, broker, new MomentumJournal(p), clock::get);
         engine.startOrdersOnlyForTest();
@@ -197,6 +199,39 @@ class MomentumBreakoutEntryTest {
         assertEquals(Status.CLOSED, p.status);
         assertFalse(engine.universeSymbolsForTest().contains("ABC"));
         verify(ticker, timeout(2000)).unsubscribeToken(eq(new java.util.ArrayList<>(java.util.List.of(101L))), eq(true));
+    }
+
+    private static final MomentumSymbol XYZ = new MomentumSymbol(102, "XYZ", 0.05, 500, 400, 600, 0);
+
+    /** ABC and XYZ both close a candle up 1% and are already above its high, so both want to enter. */
+    private void twoSignals() {
+        engine.addToUniverse(XYZ);
+        clock.set(TEN_AM);
+        engine.onTickForTest(ABC.token(), 1000, TEN_AM);
+        engine.onTickForTest(XYZ.token(), 500, TEN_AM);
+        clock.set(TEN_AM + 14_000);
+        engine.onTickForTest(ABC.token(), 1010, TEN_AM + 14_000);
+        engine.onTickForTest(XYZ.token(), 505, TEN_AM + 14_000);
+        clock.set(TEN_AM + 15_200);
+        engine.onTickForTest(ABC.token(), 1011, TEN_AM + 15_200);
+        engine.onTickForTest(XYZ.token(), 505.5, TEN_AM + 15_200);
+    }
+
+    @Test
+    void paperTakesEverySignalPastTheOpenTradeLimit() {
+        maxOpen = 1;
+        engine(false);
+        twoSignals();
+        assertEquals(2, engine.positions().size());
+        assertEquals(2, engine.openCount());
+    }
+
+    @Test
+    void realTradesKeepTheOpenTradeLimit() throws Exception {
+        maxOpen = 1;
+        engine(true);
+        twoSignals();
+        assertEquals(1, engine.positions().size());
     }
 
     private static void await(BooleanSupplier cond) throws InterruptedException {

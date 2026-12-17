@@ -73,6 +73,8 @@ public class MomentumProperties {
     private double capitalPerTrade = 10000;
     private int maxOpenPositions = 5;
     private int maxTradesPerDay = 20;
+    /** Paper trades ignore maxOpenPositions and maxTradesPerDay, so every signal is traded; real trades keep both. */
+    private boolean paperIgnoresTradeLimits = true;
     /** Stop taking new entries once realised loss for the day reaches this (rupees, positive number). */
     private double maxDailyLoss = 3000;
     /** Only one entry per stock per day. */

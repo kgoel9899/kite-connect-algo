@@ -94,6 +94,7 @@ public class MomentumEngine implements TickListener {
 
     private int openCount = 0;          // guarded by this
     private int tradesToday = 0;        // guarded by this
+    private int liveTradesToday = 0;    // guarded by this
     private double realisedPnl = 0;     // guarded by this
     private volatile boolean paused = false;
     private volatile String pauseReason = "";
@@ -823,13 +824,18 @@ public class MomentumEngine implements TickListener {
         MomentumPosition pos;
         synchronized (this) {
             // re-check the shared limits under the lock and reserve a slot
-            if (openCount >= props.getMaxOpenPositions()) {
-                logger.info("Momentum {} signal skipped: {} trades already open", sym.tradingSymbol(), openCount);
+            // with paper trades unlimited, only real trades count toward the limits
+            boolean paperFree = props.isPaperIgnoresTradeLimits();
+            boolean limited = props.isLive() || !paperFree;
+            int open = paperFree ? (int) openByToken.values().stream().filter(p -> p.live).count() : openCount;
+            int taken = paperFree ? liveTradesToday : tradesToday;
+            if (limited && open >= props.getMaxOpenPositions()) {
+                logger.info("Momentum {} signal skipped: {} trades already open", sym.tradingSymbol(), open);
                 journal.signal(sym, up, ltp, reference, "skipped: max open positions");
                 return;
             }
-            if (tradesToday >= props.getMaxTradesPerDay()) {
-                logger.info("Momentum {} signal skipped: {} trades taken today", sym.tradingSymbol(), tradesToday);
+            if (limited && taken >= props.getMaxTradesPerDay()) {
+                logger.info("Momentum {} signal skipped: {} trades taken today", sym.tradingSymbol(), taken);
                 journal.signal(sym, up, ltp, reference, "skipped: max trades today");
                 return;
             }
@@ -837,6 +843,7 @@ public class MomentumEngine implements TickListener {
             if (openByToken.putIfAbsent(sym.token(), pos) != null) return;
             openCount++;
             tradesToday++;
+            if (pos.live) liveTradesToday++;
             entriesPerSymbol.merge(sym.token(), 1, Integer::sum);
         }
         positions.add(pos);
