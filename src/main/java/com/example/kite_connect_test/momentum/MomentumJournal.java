@@ -43,10 +43,17 @@ public class MomentumJournal {
         }
     }
 
+    /** Paper trades taken after the daily loss limit was reached go to files of their own with this suffix. */
+    static final String AFTER_LOSS_LIMIT = "-after-loss-limit";
+
     public void signal(MomentumSymbol s, boolean up, double ltp, double reference, String outcome) {
+        signal(s, up, ltp, reference, outcome, false);
+    }
+
+    public void signal(MomentumSymbol s, boolean up, double ltp, double reference, String outcome, boolean afterLossLimit) {
         String line = String.join(",", now(), s.tradingSymbol(), up ? "UP" : "DOWN",
                 fmt(reference), fmt(ltp), fmt(pct(up ? ltp - reference : reference - ltp, reference)), csv(outcome));
-        append("momentum-signals", "time,symbol,direction,reference,ltp,move_pct,outcome", line);
+        append("momentum-signals" + (afterLossLimit ? AFTER_LOSS_LIMIT : ""), "time,symbol,direction,reference,ltp,move_pct,outcome", line);
     }
 
     public void event(MomentumPosition p, String what) {
@@ -56,7 +63,7 @@ public class MomentumJournal {
                     String.valueOf(p.qty), fmt(p.entryPrice), fmt(p.stopPct), fmt(p.stopTrigger),
                     fmt(p.lastPrice), csv(what));
         }
-        append("momentum-events", "time,id,symbol,side,qty,entry,stop_pct,stop_trigger,ltp,event", line);
+        append("momentum-events" + (p.afterLossLimit ? AFTER_LOSS_LIMIT : ""), "time,id,symbol,side,qty,entry,stop_pct,stop_trigger,ltp,event", line);
     }
 
     public void trade(MomentumPosition p) {
@@ -66,7 +73,7 @@ public class MomentumJournal {
                     String.valueOf(p.qty), fmt(p.signalPrice), fmt(p.entryPrice), fmt(p.exitPrice),
                     fmt(p.bestProfitPct), fmt(p.pnl()), csv(p.exitReason), p.live ? "live" : "paper");
         }
-        append("momentum-trades", "time,id,symbol,side,qty,signal_price,entry,exit,best_profit_pct,pnl,exit_reason,mode", line);
+        append("momentum-trades" + (p.afterLossLimit ? AFTER_LOSS_LIMIT : ""), "time,id,symbol,side,qty,signal_price,entry,exit,best_profit_pct,pnl,exit_reason,mode", line);
     }
 
     /** One row per finished candle per stock, for checking the tick feed against a chart afterwards. */

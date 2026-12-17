@@ -110,9 +110,13 @@ Kite WebSocket thread ──► LMAX Disruptor ring buffer (65,536 preallocated 
 - Before any exit the resting stop is cancelled and its state confirmed, so a stop that filled
   at the same moment can never be followed by a second exit order.
 - A trade closed by hand in Kite is recorded as closed and its stop is cancelled.
-- Entries stop for the day after `momentum.max-daily-loss` of realised loss.
-- Real trades are limited to `momentum.max-open-positions` at once and `momentum.max-trades-per-day`.
-  Paper trades take every signal (`momentum.paper-ignores-trade-limits`).
+- Real trades stop for the day after `momentum.max-daily-loss` of realised loss on real trades, and
+  are limited to `momentum.max-open-positions` at once and `momentum.max-trades-per-day`. Paper
+  trades take every signal and ignore all three (`momentum.paper-ignores-trade-limits`). Paper trades
+  taken after paper losses reach `momentum.max-daily-loss` are kept apart: they go to
+  `momentum-trades-after-loss-limit-*.csv` (and the matching signals and events files), are marked
+  "after loss limit" in the app, and the status line and the end-of-day `day summary` log give the
+  P&L up to the limit and after it separately.
 
 Endpoints: `GET /api/momentum/status`, `GET /api/momentum/positions`, `POST /api/momentum/pause`,
 `POST /api/momentum/resume`, `POST /api/momentum/exit/{id}`, `POST /api/momentum/exit-all`.
@@ -140,6 +144,7 @@ uploads the `logs/` folder to S3 at shutdown. Search the file for these prefixes
 | `waited ... ms in the ring` | A shard fell behind by more than `queue-lag-warn-millis`. |
 | `Momentum SIGNAL` | A 15-second candle that closed 0.8% or more from its open: its start time, open, close, high, low, tick count and the price now. |
 | `waiting to BUY/SELL` | A signal whose entry waits for the price to pass the candle's high or low, and until when. `price did not go above ... by` is one that gave up. |
+| `losses reached the daily loss limit` / `day summary` | When paper losses reached `max-daily-loss` (real trading would stop there), and at square-off the P&L up to that point and after it. |
 | `done for the day` | A stock unsubscribed because its trade closed or its entry was dropped, and how many are still watched. |
 | `near miss` (DEBUG) | A candle whose open-to-close move reached `near-miss-fraction` of the threshold but did not signal, for tuning. |
 | `listed today` / `listing check` | A stock dropped because it has no daily candle before today, and the summary of the background check. |

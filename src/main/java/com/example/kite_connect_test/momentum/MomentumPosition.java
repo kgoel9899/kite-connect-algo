@@ -29,6 +29,8 @@ public final class MomentumPosition {
     long entryWaitUntilMillis;
     /** Breakout entry (live): the SL entry order has triggered and now rests as a limit. */
     boolean entryTriggered;
+    /** Paper trade taken after paper losses reached the daily loss limit, when real trading would have stopped. */
+    boolean afterLossLimit;
 
     /** Stop in percent of entry; -2 means 2% against the trade. */
     double stopPct;
@@ -67,11 +69,12 @@ public final class MomentumPosition {
     public synchronized MomentumPositionView view() {
         return new MomentumPositionView(id, symbol.tradingSymbol(), isLong ? "BUY" : "SELL", qty,
                 entryPrice, stopPct, stopTrigger, lastPrice, exitPrice, status.name(), exitReason,
-                Math.round(pnl() * 100) / 100.0, live, openedAtMillis > 0 ? openedAtMillis : signalAtMillis, closedAtMillis);
+                Math.round(pnl() * 100) / 100.0, live, openedAtMillis > 0 ? openedAtMillis : signalAtMillis, closedAtMillis,
+                afterLossLimit);
     }
 
     public record MomentumPositionView(String id, String symbol, String side, int qty, double entryPrice,
                                        double stopPct, double stopTrigger, double lastPrice, double exitPrice,
                                        String status, String exitReason, double pnl, boolean live,
-                                       long openedAtMillis, long closedAtMillis) {}
+                                       long openedAtMillis, long closedAtMillis, boolean afterLossLimit) {}
 }

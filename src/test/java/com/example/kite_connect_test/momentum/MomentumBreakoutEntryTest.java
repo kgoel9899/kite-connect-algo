@@ -9,6 +9,7 @@ import org.junit.jupiter.api.io.TempDir;
 import java.nio.file.Path;
 import java.time.ZoneId;
 import java.time.ZonedDateTime;
+import java.util.Map;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.BooleanSupplier;
 
@@ -33,6 +34,7 @@ class MomentumBreakoutEntryTest {
     private MomentumEngine engine;
     private MomentumEngineTest.FakeBroker broker;
     private int maxOpen = 5;
+    private double maxLoss = 5000;
 
     private MomentumEngine engine(boolean live) {
         return engine(live, null);
@@ -44,6 +46,7 @@ class MomentumBreakoutEntryTest {
         p.setLive(live);
         p.setExcludeListingDay(false);
         p.setMaxOpenPositions(maxOpen);
+        p.setMaxDailyLoss(maxLoss);
         broker = new MomentumEngineTest.FakeBroker();
         engine = new MomentumEngine(p, ticker, null, broker, new MomentumJournal(p), clock::get);
         engine.startOrdersOnlyForTest();
@@ -232,6 +235,57 @@ class MomentumBreakoutEntryTest {
         engine(true);
         twoSignals();
         assertEquals(1, engine.positions().size());
+    }
+
+    @Test
+    void paperGoesOnPastTheLossLimitAndKeepsLaterTradesApart() throws Exception {
+        maxLoss = 100;
+        engine(false);
+        tick(1000, 0);
+        tick(1009, 14_000);
+        tick(1010, 15_200);                            // ABC in at 1010
+        MomentumPosition abc = engine.positions().get(0);
+        tick(985, 20_000);                             // stopped out: a loss above 100
+        assertEquals(Status.CLOSED, abc.status);
+        assertTrue(abc.pnl() < -100);
+        Map<String, Object> st = engine.status();
+        assertNotEquals(0L, st.get("paperLossLimitHitAt"));
+        assertEquals(false, st.get("paused"));
+
+        engine.addToUniverse(XYZ);                     // a later signal is still traded
+        clock.set(TEN_AM + 30_000);
+        engine.onTickForTest(XYZ.token(), 500, TEN_AM + 30_000);
+        clock.set(TEN_AM + 44_000);
+        engine.onTickForTest(XYZ.token(), 505, TEN_AM + 44_000);
+        clock.set(TEN_AM + 45_200);
+        engine.onTickForTest(XYZ.token(), 505.5, TEN_AM + 45_200);
+        MomentumPosition xyz = engine.positions().get(1);
+        assertEquals(Status.OPEN, xyz.status);
+        assertFalse(abc.afterLossLimit);
+        assertTrue(xyz.afterLossLimit);
+        clock.set(TEN_AM + 50_000);
+        engine.onTickForTest(XYZ.token(), 510, TEN_AM + 50_000);
+        engine.exitAll("test");
+        assertEquals(Status.CLOSED, xyz.status);
+
+        st = engine.status();
+        assertEquals(Math.round(abc.pnl() * 100) / 100.0, (double) st.get("pnlBeforeLossLimit"), 1e-9);
+        assertEquals(Math.round(xyz.pnl() * 100) / 100.0, (double) st.get("pnlAfterLossLimit"), 1e-9);
+        assertEquals(1, st.get("tradesAfterLossLimit"));
+        await(() -> fileWith("momentum-trades-after-loss-limit-", "XYZ"));
+        await(() -> fileWith("momentum-trades-2", "ABC"));
+        assertFalse(fileWith("momentum-trades-2", "XYZ"));
+    }
+
+    private boolean fileWith(String prefix, String text) {
+        try (var files = java.nio.file.Files.list(tmp)) {
+            for (Path f : files.filter(f -> f.getFileName().toString().startsWith(prefix)).toList()) {
+                if (java.nio.file.Files.readString(f).contains(text)) return true;
+            }
+            return false;
+        } catch (java.io.IOException e) {
+            return false;
+        }
     }
 
     private static void await(BooleanSupplier cond) throws InterruptedException {

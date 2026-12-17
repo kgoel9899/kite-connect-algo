@@ -36,6 +36,11 @@ async function loadMomentumTrades() {
     positions.forEach(p => { total += p.pnl || 0; });
     summary.textContent = `${String(status.mode).toUpperCase()} mode · watching ${status.universe} stocks · `
         + `${status.open} open · ${status.tradesToday} trades today · PnL ${total.toFixed(2)}`
+        + (status.paperLossLimitHitAt
+            ? ` · loss limit of ${status.maxDailyLoss} reached at ${momentumTime(status.paperLossLimitHitAt)}:`
+              + ` PnL ${Number(status.pnlBeforeLossLimit).toFixed(2)} up to then,`
+              + ` ${Number(status.pnlAfterLossLimit).toFixed(2)} from ${status.tradesAfterLossLimit} trades after`
+            : '')
         + (status.paused ? ` · PAUSED: ${status.pauseReason}` : '')
         + (status.squaredOff ? ' · squared off for the day' : '');
 
@@ -51,7 +56,8 @@ async function loadMomentumTrades() {
       tr.appendChild(momentumCell(momentumNum(p.entryPrice)));
       tr.appendChild(momentumCell(p.stopTrigger ? `${momentumNum(p.stopTrigger)} (${p.stopPct}%)` : ''));
       tr.appendChild(momentumCell(momentumNum(closed ? p.exitPrice : p.lastPrice)));
-      tr.appendChild(momentumCell(closed && p.exitReason ? `CLOSED: ${p.exitReason}` : p.status));
+      tr.appendChild(momentumCell((closed && p.exitReason ? `CLOSED: ${p.exitReason}` : p.status)
+          + (p.afterLossLimit ? ' · after loss limit' : '')));
       tr.appendChild(momentumCell(Number(p.pnl || 0).toFixed(2), momentumPnlClass(p.pnl || 0)));
       tbody.appendChild(tr);
     });

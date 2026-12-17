@@ -96,6 +96,15 @@ public class MomentumEngine implements TickListener {
     private int tradesToday = 0;        // guarded by this
     private int liveTradesToday = 0;    // guarded by this
     private double realisedPnl = 0;     // guarded by this
+    private double liveRealisedPnl = 0; // guarded by this
+    /** Real trades hit the daily loss limit; paper trades go on (see paperIgnoresTradeLimits). */
+    private volatile boolean liveLossLimitHit = false;
+    // paper trades go on past the daily loss limit, but those taken after it are kept apart for review
+    private double paperRealisedPnl = 0;          // guarded by this
+    private volatile long paperLossLimitHitAt = 0; // 0 until paper losses reach the limit
+    private double pnlBeforeLossLimit = 0;        // guarded by this: trades taken before the limit
+    private double pnlAfterLossLimit = 0;         // guarded by this: trades taken after it
+    private int tradesAfterLossLimit = 0;         // guarded by this
     private volatile boolean paused = false;
     private volatile String pauseReason = "";
     private volatile boolean squaredOff = false;
@@ -811,14 +820,14 @@ public class MomentumEngine implements TickListener {
         }
         if (skip != null) {
             logger.info("Momentum {} {} signal skipped: {}", sym.tradingSymbol(), up ? "UP" : "DOWN", skip);
-            journal.signal(sym, up, ltp, reference, "skipped: " + skip);
+            journalSignal(sym, up, ltp, reference, "skipped: " + skip);
             return;
         }
         boolean waitForBreakout = breakout > 0 && (up ? ltp < breakout : ltp > breakout);
         int qty = (int) Math.floor(props.getCapitalPerTrade() / (waitForBreakout ? Math.max(ltp, breakout) : ltp));
         if (qty < 1) {
             logger.info("Momentum {} signal skipped: price above capital per trade", sym.tradingSymbol());
-            journal.signal(sym, up, ltp, reference, "skipped: price above capital per trade");
+            journalSignal(sym, up, ltp, reference, "skipped: price above capital per trade");
             return;
         }
         MomentumPosition pos;
@@ -831,15 +840,17 @@ public class MomentumEngine implements TickListener {
             int taken = paperFree ? liveTradesToday : tradesToday;
             if (limited && open >= props.getMaxOpenPositions()) {
                 logger.info("Momentum {} signal skipped: {} trades already open", sym.tradingSymbol(), open);
-                journal.signal(sym, up, ltp, reference, "skipped: max open positions");
+                journalSignal(sym, up, ltp, reference, "skipped: max open positions");
                 return;
             }
             if (limited && taken >= props.getMaxTradesPerDay()) {
                 logger.info("Momentum {} signal skipped: {} trades taken today", sym.tradingSymbol(), taken);
-                journal.signal(sym, up, ltp, reference, "skipped: max trades today");
+                journalSignal(sym, up, ltp, reference, "skipped: max trades today");
                 return;
             }
             pos = new MomentumPosition("M" + idSeq.incrementAndGet(), sym, up, ltp, reference, atMillis, props.isLive());
+            pos.afterLossLimit = afterPaperLossLimit();
+            if (pos.afterLossLimit) tradesAfterLossLimit++;
             if (openByToken.putIfAbsent(sym.token(), pos) != null) return;
             openCount++;
             tradesToday++;
@@ -849,7 +860,7 @@ public class MomentumEngine implements TickListener {
         positions.add(pos);
         pos.requestedQty = qty;
         pos.lastPrice = ltp;
-        journal.signal(sym, up, ltp, reference, "entering " + pos.id);
+        journalSignal(sym, up, ltp, reference, "entering " + pos.id);
         logger.info("Momentum {}: {} {} x{} after {}% move from {} to {} ({})", pos.id, up ? "BUY" : "SELL",
                 sym.tradingSymbol(), qty, String.format("%.2f", StopMath.profitPct(up, reference, ltp)),
                 reference, ltp, props.isLive() ? "live" : "paper");
@@ -891,6 +902,7 @@ public class MomentumEngine implements TickListener {
         if (sym == null) return "not in universe";
         if (paused) return "paused: " + pauseReason;
         if (squaredOff) return "after square-off";
+        if (liveLossLimitHit && props.isLive()) return "daily loss limit reached for real trades";
         LocalTime now = nowIst();
         if (now.isBefore(props.getEntryStart())) return "before " + props.getEntryStart();
         if (now.isAfter(props.getEntryEnd())) return "after " + props.getEntryEnd();
@@ -1317,18 +1329,51 @@ public class MomentumEngine implements TickListener {
             if (pos.exitReason == null || "stop".equals(reason)) pos.exitReason = reason;
         }
         double pnl = pos.pnl();
+        boolean paperLimitReachedNow = false;
         synchronized (this) {
             realisedPnl += pnl;
-            lossLimitHit = realisedPnl <= -props.getMaxDailyLoss();
+            if (pos.live) liveRealisedPnl += pnl;
+            else paperRealisedPnl += pnl;
+            if (pos.afterLossLimit) pnlAfterLossLimit += pnl;
+            else pnlBeforeLossLimit += pnl;
+            if (!pos.live && props.isPaperIgnoresTradeLimits() && paperLossLimitHitAt == 0
+                    && paperRealisedPnl <= -props.getMaxDailyLoss()) {
+                paperLossLimitHitAt = clock.getAsLong();
+                paperLimitReachedNow = true;
+            }
+            // with paper trades unlimited, only real losses count toward the daily loss limit
+            lossLimitHit = (props.isPaperIgnoresTradeLimits() ? liveRealisedPnl : realisedPnl) <= -props.getMaxDailyLoss();
         }
         release(pos);
         journal.trade(pos);
-        logger.info("Momentum {} {} closed at {} ({}), entry {}, best {}%, held {}s, P&L {}, day P&L {}", pos.id,
+        logger.info("Momentum {} {} closed at {} ({}), entry {}, best {}%, held {}s, P&L {}, day P&L {}{}", pos.id,
                 pos.symbol.tradingSymbol(), avgPrice, pos.exitReason, pos.entryPrice, fmt2(pos.bestProfitPct),
                 pos.openedAtMillis == 0 ? 0 : (pos.closedAtMillis - pos.openedAtMillis) / 1000,
-                String.format("%.2f", pnl), String.format("%.2f", realisedPnl()));
+                String.format("%.2f", pnl), String.format("%.2f", realisedPnl()),
+                pos.afterLossLimit ? " (taken after the daily loss limit)" : "");
+        if (paperLimitReachedNow) {
+            int before;
+            synchronized (this) {
+                before = tradesToday - tradesAfterLossLimit;
+            }
+            logger.warn("Momentum PAPER: losses reached the daily loss limit of {} at {} after {} trades (paper P&L {}). "
+                            + "Real trading would take no new trades from here; paper goes on, and trades from now are logged "
+                            + "separately in the *{}-*.csv files", props.getMaxDailyLoss(), timeIst(paperLossLimitHitAt),
+                    before, String.format("%.2f", paperRealisedPnl()), MomentumJournal.AFTER_LOSS_LIMIT);
+        }
         doneForDay(pos);
-        if (lossLimitHit && !paused) {
+        if (lossLimitHit && props.isPaperIgnoresTradeLimits()) {
+            if (!liveLossLimitHit) {
+                liveLossLimitHit = true;
+                logger.warn("Momentum: real trades lost {} today, reaching the daily loss limit of {}; no new real trades today, paper trades go on",
+                        String.format("%.2f", liveRealisedPnl()), props.getMaxDailyLoss());
+                for (MomentumPosition p : new ArrayList<>(openByToken.values())) {
+                    if (p.live && p.status == Status.PENDING_ENTRY && p.entryTrigger > 0) {
+                        cancelPendingEntry(p, "daily loss limit reached for real trades");
+                    }
+                }
+            }
+        } else if (lossLimitHit && !paused) {
             pause("daily loss limit of " + props.getMaxDailyLoss() + " reached");
         }
     }
@@ -1480,6 +1525,7 @@ public class MomentumEngine implements TickListener {
                 squaredOff = true;
                 logger.info("Momentum square-off: closing {} open trades", openByToken.size());
                 exitAll("square-off");
+                scheduler.schedule(this::logDaySummary, 30, TimeUnit.SECONDS);   // after the exits have filled
             }
             maybeLoadUniverse();
             long nowMs = clock.getAsLong();
@@ -1687,6 +1733,11 @@ public class MomentumEngine implements TickListener {
         m.put("open", openCount);
         m.put("tradesToday", tradesToday);
         m.put("realisedPnl", Math.round(realisedPnl * 100) / 100.0);
+        m.put("maxDailyLoss", props.getMaxDailyLoss());
+        m.put("paperLossLimitHitAt", paperLossLimitHitAt);
+        m.put("pnlBeforeLossLimit", Math.round(pnlBeforeLossLimit * 100) / 100.0);
+        m.put("pnlAfterLossLimit", Math.round(pnlAfterLossLimit * 100) / 100.0);
+        m.put("tradesAfterLossLimit", tradesAfterLossLimit);
         m.put("paused", paused);
         m.put("pauseReason", pauseReason);
         m.put("squaredOff", squaredOff);
@@ -1721,6 +1772,35 @@ public class MomentumEngine implements TickListener {
     private int tradesTodayCount() { synchronized (this) { return tradesToday; } }
     int openCount() { synchronized (this) { return openCount; } }
     double realisedPnl() { synchronized (this) { return realisedPnl; } }
+
+    double liveRealisedPnl() { synchronized (this) { return liveRealisedPnl; } }
+
+    double paperRealisedPnl() { synchronized (this) { return paperRealisedPnl; } }
+
+    /** End-of-day P&L, split at the moment paper losses reached the daily loss limit. */
+    void logDaySummary() {
+        synchronized (this) {
+            if (paperLossLimitHitAt == 0) {
+                logger.info("Momentum day summary: {} trades, P&L {}; the daily loss limit of {} was not reached",
+                        tradesToday, String.format("%.2f", realisedPnl), props.getMaxDailyLoss());
+            } else {
+                logger.info("Momentum day summary: daily loss limit of {} reached at {}. Up to then: {} trades, P&L {} "
+                                + "(what real trading would have done). After it: {} more paper trades, P&L {}. All: P&L {}",
+                        props.getMaxDailyLoss(), timeIst(paperLossLimitHitAt), tradesToday - tradesAfterLossLimit,
+                        String.format("%.2f", pnlBeforeLossLimit), tradesAfterLossLimit,
+                        String.format("%.2f", pnlAfterLossLimit), String.format("%.2f", realisedPnl));
+            }
+        }
+    }
+
+    /** True once paper losses reached the daily loss limit while a new trade would be paper. */
+    private boolean afterPaperLossLimit() {
+        return paperLossLimitHitAt > 0 && !props.isLive();
+    }
+
+    private void journalSignal(MomentumSymbol sym, boolean up, double ltp, double reference, String outcome) {
+        journal.signal(sym, up, ltp, reference, outcome, afterPaperLossLimit());
+    }
     List<MomentumPosition> positions() { return positions; }
     Set<String> universeSymbolsForTest() {
         Set<String> out = new TreeSet<>();
