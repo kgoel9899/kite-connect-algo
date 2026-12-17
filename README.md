@@ -279,6 +279,8 @@ from a clean AMI. Three Lambdas drive that cycle, each in its own repository:
  morning   ──►  start-ec2-lambda-kite
                   RunInstances from AMI_ID, tagged CreatedFor=Kite
                   user-data installs Java 17, pulls app.jar from S3,
+                  reads the Kite key and secret from SSM Parameter Store
+                  (/kite/api-key, /kite/api-secret) into the environment,
                   runs it with --spring.profiles.active=prod
                   registers a systemd unit that ships logs to S3 on shutdown
                   tries SUBNET_ID_A → B → C, so one full AZ doesn't lose the day
