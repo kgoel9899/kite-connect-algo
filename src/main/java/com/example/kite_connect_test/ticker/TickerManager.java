@@ -262,6 +262,10 @@ public class TickerManager {
         }
     }
 
+    public boolean isSubscribed(long token) {
+        return subscribedTokens.contains(token);
+    }
+
     public void unsubscribeToken(long token, boolean should_remove_old_tick) {
         unsubscribeToken(new ArrayList<>(List.of(token)), should_remove_old_tick);
     }

@@ -86,6 +86,8 @@ public class MomentumEngine implements TickListener {
     /** Arrival time of each stock's latest tick, written by the WebSocket thread, read by the silent-stock scan. */
     private final Map<Long, AtomicLong> lastTickAt = new ConcurrentHashMap<>();
     private final Set<Long> silent = ConcurrentHashMap.newKeySet();
+    /** Stocks another strategy had already subscribed when momentum picked them; momentum never unsubscribes these. */
+    private final Set<Long> sharedTokens = ConcurrentHashMap.newKeySet();
     private volatile long lastHeartbeatAt = 0;
     private volatile long lastSilentScanAt = 0;
     private final AtomicLong lastBackPressureWarn = new AtomicLong();
@@ -302,6 +304,9 @@ public class MomentumEngine implements TickListener {
         long now0 = clock.getAsLong();
         for (Long token : universe.keySet()) lastTickAt.put(token, new AtomicLong(now0));
         List<Long> tokens = new ArrayList<>(universe.keySet());
+        for (Long token : tokens) {
+            if (tickerManager.isSubscribed(token)) sharedTokens.add(token);
+        }
         boolean full = "full".equalsIgnoreCase(props.getTickMode());
         for (int i = 0; i < tokens.size(); i += SUBSCRIBE_BATCH) {
             ArrayList<Long> chunk = new ArrayList<>(tokens.subList(i, Math.min(tokens.size(), i + SUBSCRIBE_BATCH)));
@@ -398,23 +403,57 @@ public class MomentumEngine implements TickListener {
     /** A stock that listed today is left out for the day, like a silent one. */
     private void dropListedToday(MomentumSymbol sym) {
         long token = sym.token();
+        blockedForDay.add(token);
+        universe.remove(token);   // first, so closing the trade below does not unsubscribe it a second time
+        lastTickAt.remove(token);
+        silent.remove(token);
         MomentumPosition pos = openByToken.get(token);
         if (pos != null) {
             logger.info("Momentum {}: closing {} because it listed today", pos.id, sym.tradingSymbol());
             exit(pos, "listed today");
         }
+        unsubscribeOwn(List.of(token), sym.tradingSymbol());
+        logger.info("Momentum: {} has no daily candle before today, so it listed today; dropped for the day", sym.tradingSymbol());
+    }
+
+    /** Unsubscribe stocks momentum subscribed, leaving alone any that another strategy was already watching. */
+    private void unsubscribeOwn(List<Long> tokens, String what) {
+        if (tickerManager == null) return;
+        ArrayList<Long> own = new ArrayList<>();
+        for (Long t : tokens) {
+            if (!sharedTokens.contains(t)) own.add(t);
+        }
+        if (own.isEmpty()) return;
+        try {
+            tickerManager.unsubscribeToken(own, true);
+        } catch (Exception e) {
+            logger.warn("Momentum: could not unsubscribe {} ({})", what, e.getMessage());
+        }
+    }
+
+    /**
+     * Once a stock has used its entries for the day and its trade is closed, or its entry was dropped,
+     * stop watching it: it is removed from the universe and unsubscribed (off the tick thread).
+     */
+    private void doneForDay(MomentumPosition pos) {
+        if (!props.isUnsubscribeAfterTrade()) return;
+        MomentumSymbol sym = pos.symbol;
+        long token = sym.token();
+        if (entriesPerSymbol.getOrDefault(token, 0) < props.getMaxEntriesPerSymbol()) return;
+        if (openByToken.containsKey(token)) return;
+        if (universe.remove(token) == null) return;
         blockedForDay.add(token);
-        universe.remove(token);
         lastTickAt.remove(token);
         silent.remove(token);
-        if (tickerManager != null) {
-            try {
-                tickerManager.unsubscribeToken(new ArrayList<>(List.of(token)), true);
-            } catch (Exception e) {
-                logger.warn("Momentum: could not unsubscribe {} ({})", sym.tradingSymbol(), e.getMessage());
-            }
+        logger.info("Momentum: {} is done for the day after {}; unsubscribed, {} stocks still watched",
+                sym.tradingSymbol(), pos.id, universe.size());
+        Runnable unsubscribe = () -> unsubscribeOwn(List.of(token), sym.tradingSymbol());
+        try {
+            if (scheduler != null) scheduler.execute(unsubscribe);
+            else unsubscribe.run();
+        } catch (RejectedExecutionException e) {
+            unsubscribe.run();
         }
-        logger.info("Momentum: {} has no daily candle before today, so it listed today; dropped for the day", sym.tradingSymbol());
     }
 
     /**
@@ -1024,6 +1063,7 @@ public class MomentumEngine implements TickListener {
         release(pos);
         journal.event(pos, reason);
         logger.info("Momentum {} for {} not entered: {}", pos.id, pos.symbol.tradingSymbol(), reason);
+        doneForDay(pos);
     }
 
     // ------------------------------------------------------------------ stops and trailing
@@ -1280,6 +1320,7 @@ public class MomentumEngine implements TickListener {
                 pos.symbol.tradingSymbol(), avgPrice, pos.exitReason, pos.entryPrice, fmt2(pos.bestProfitPct),
                 pos.openedAtMillis == 0 ? 0 : (pos.closedAtMillis - pos.openedAtMillis) / 1000,
                 String.format("%.2f", pnl), String.format("%.2f", realisedPnl()));
+        doneForDay(pos);
         if (lossLimitHit && !paused) {
             pause("daily loss limit of " + props.getMaxDailyLoss() + " reached");
         }
@@ -1527,25 +1568,21 @@ public class MomentumEngine implements TickListener {
         for (Long token : tokens) {
             MomentumSymbol sym = universe.get(token);
             if (sym == null) continue;
+            blockedForDay.add(token);
+            universe.remove(token);   // first, so closing the trade below does not unsubscribe it a second time
+            lastTickAt.remove(token);
+            silent.remove(token);
             MomentumPosition pos = openByToken.get(token);
             if (pos != null) {
                 logger.info("Momentum {}: closing {} because it sent no tick for {}s", pos.id, sym.tradingSymbol(),
                         props.getSilentSymbolSeconds());
                 exit(pos, "no ticks for " + props.getSilentSymbolSeconds() + "s");
             }
-            blockedForDay.add(token);
-            universe.remove(token);
-            lastTickAt.remove(token);
-            silent.remove(token);
             unsub.add(token);
             names.add(sym.tradingSymbol());
         }
         if (unsub.isEmpty()) return;
-        try {
-            tickerManager.unsubscribeToken(unsub, true);
-        } catch (Exception e) {
-            logger.warn("Momentum: could not unsubscribe silent stocks ({})", e.getMessage());
-        }
+        unsubscribeOwn(unsub, "silent stocks");
         logger.info("Momentum: dropped {} illiquid stocks for the day, {} left: {}", names.size(), universe.size(),
                 String.join(" ", names));
     }

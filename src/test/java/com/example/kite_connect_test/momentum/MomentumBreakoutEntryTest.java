@@ -1,6 +1,7 @@
 package com.example.kite_connect_test.momentum;
 
 import com.example.kite_connect_test.momentum.MomentumPosition.Status;
+import com.example.kite_connect_test.ticker.TickerManager;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -12,6 +13,9 @@ import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.BooleanSupplier;
 
 import static org.junit.jupiter.api.Assertions.*;
+import org.mockito.ArgumentMatchers;
+import static org.mockito.ArgumentMatchers.*;
+import static org.mockito.Mockito.*;
 
 /**
  * After a candle signal the entry waits for the price to go above the signal candle's high (below
@@ -30,12 +34,16 @@ class MomentumBreakoutEntryTest {
     private MomentumEngineTest.FakeBroker broker;
 
     private MomentumEngine engine(boolean live) {
+        return engine(live, null);
+    }
+
+    private MomentumEngine engine(boolean live, TickerManager ticker) {
         MomentumProperties p = new MomentumProperties();
         p.setLogDir(tmp.toString());
         p.setLive(live);
         p.setExcludeListingDay(false);
         broker = new MomentumEngineTest.FakeBroker();
-        engine = new MomentumEngine(p, null, null, broker, new MomentumJournal(p), clock::get);
+        engine = new MomentumEngine(p, ticker, null, broker, new MomentumJournal(p), clock::get);
         engine.startOrdersOnlyForTest();
         engine.addToUniverse(ABC);
         return engine;
@@ -163,6 +171,32 @@ class MomentumBreakoutEntryTest {
         assertEquals(Status.CLOSED, p.status);
         assertTrue(p.exitReason.contains("did not go above 1012.0"), p.exitReason);
         assertEquals(0, engine.openCount());
+    }
+
+    @Test
+    void closedTradeStopsWatchingTheStock() {
+        TickerManager ticker = mock(TickerManager.class);
+        engine(false, ticker);
+        MomentumPosition p = upSignal();
+        tick(1012.5, 20_000);
+        assertEquals(Status.OPEN, p.status);
+        assertTrue(engine.universeSymbolsForTest().contains("ABC"));
+        verify(ticker, never()).unsubscribeToken(ArgumentMatchers.<java.util.ArrayList<Long>>any(), anyBoolean());
+        tick(990, 30_000);                             // through the 2% stop
+        assertEquals(Status.CLOSED, p.status);
+        assertFalse(engine.universeSymbolsForTest().contains("ABC"));
+        verify(ticker, timeout(2000)).unsubscribeToken(eq(new java.util.ArrayList<>(java.util.List.of(101L))), eq(true));
+    }
+
+    @Test
+    void droppedWaitingEntryAlsoStopsWatchingTheStock() {
+        TickerManager ticker = mock(TickerManager.class);
+        engine(false, ticker);
+        MomentumPosition p = upSignal();
+        tick(1011, 316_000);                           // five minutes without going above the high
+        assertEquals(Status.CLOSED, p.status);
+        assertFalse(engine.universeSymbolsForTest().contains("ABC"));
+        verify(ticker, timeout(2000)).unsubscribeToken(eq(new java.util.ArrayList<>(java.util.List.of(101L))), eq(true));
     }
 
     private static void await(BooleanSupplier cond) throws InterruptedException {

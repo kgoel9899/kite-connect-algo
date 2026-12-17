@@ -53,6 +53,8 @@ public class MomentumProperties {
     private boolean excludeAuctionOnly = true;
     /** Leave out stocks with no daily candle before today in Kite's history: they listed today. Checked in the background after the selection, and on the spot for a stock that signals before its check. */
     private boolean excludeListingDay = true;
+    /** Unsubscribe a stock once its trade for the day has closed (or its entry was dropped) and it cannot trade again today. */
+    private boolean unsubscribeAfterTrade = true;
     /** Days of daily history to look back over for an earlier candle. */
     private int listingLookbackDays = 30;
     /** Gap between two history calls; Kite allows 3 a second, shared with the other strategies. */
