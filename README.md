@@ -119,7 +119,9 @@ Kite WebSocket thread ──► LMAX Disruptor ring buffer (65,536 preallocated 
   P&L up to the limit and after it separately.
 
 Endpoints: `GET /api/momentum/status`, `GET /api/momentum/positions`, `POST /api/momentum/pause`,
-`POST /api/momentum/resume`, `POST /api/momentum/exit/{id}`, `POST /api/momentum/exit-all`.
+`POST /api/momentum/resume`, `POST /api/momentum/exit/{id}`, `POST /api/momentum/exit-all` (also stops
+new trades; `?stopNewTrades=false` only closes). The ❌ next to "Momentum Trades" on the page closes all
+open momentum trades and cancels waiting entries, and keeps taking new signals.
 
 Kite limits that matter here: one API key gives 3 WebSocket connections of 3,000 instruments
 each, so one key is enough. Orders are limited to 10 a second, 400 a minute and 5,000 a day

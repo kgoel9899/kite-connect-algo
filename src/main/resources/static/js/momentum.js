@@ -84,6 +84,19 @@ function setMomentumLiveButton(live) {
   btn.textContent = live ? 'Switch momentum back to paper trading' : 'Enable momentum trading in real life';
 }
 
+// The ❌ next to "Momentum Trades": closes every open momentum trade and drops waiting entries.
+// New signals keep trading; the API's exit-all with no parameter also stops new trades.
+function closeAllMomentumTrades() {
+  if (!confirm('Close ALL open momentum trades and cancel waiting entries? New signals will still be traded.')) return;
+  fetch('/api/momentum/exit-all?stopNewTrades=false', { method: 'POST' })
+    .then(res => {
+      if (!res.ok) return res.text().then(msg => { throw new Error(msg || res.status); });
+      alert('Closing all momentum trades.');
+      loadMomentumTrades();
+    })
+    .catch(err => alert('Failed to close momentum trades: ' + err.message));
+}
+
 function toggleMomentumLive() {
   const btn = document.getElementById('momentumLive');
   const goLive = btn.dataset.live !== 'true';

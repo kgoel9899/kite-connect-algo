@@ -53,10 +53,14 @@ public class MomentumController {
                 : ResponseEntity.notFound().build();
     }
 
+    /**
+     * Closes every open momentum trade and cancels waiting entries. By default it also stops new
+     * trades (a kill switch); the page's close-all button passes stopNewTrades=false.
+     */
     @PostMapping("/exit-all")
-    public Map<String, Object> exitAll() {
-        engine.pause("exit-all from the API");
-        engine.exitAll("exited from the API");
+    public Map<String, Object> exitAll(@RequestParam(defaultValue = "true") boolean stopNewTrades) {
+        if (stopNewTrades) engine.pause("exit-all from the API");
+        engine.exitAll(stopNewTrades ? "exited from the API" : "closed from the page");
         return engine.status();
     }
 }
