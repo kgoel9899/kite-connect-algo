@@ -104,7 +104,7 @@ public class MomentumProperties {
      */
     private boolean entryOnBreakout = true;
     /** Cancel a breakout entry that has not triggered after this long, in seconds. Never waits past entry-end. */
-    private int breakoutWaitSeconds = 300;
+    private int breakoutWaitSeconds = 120;
     /** Drop an entry that waited in the order queue longer than this. */
     private int maxEntryQueueMillis = 2000;
 

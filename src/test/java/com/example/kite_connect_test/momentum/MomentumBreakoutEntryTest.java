@@ -20,7 +20,7 @@ import static org.mockito.Mockito.*;
 
 /**
  * After a candle signal the entry waits for the price to go above the signal candle's high (below
- * its low for a sell), and gives up after 5 minutes.
+ * its low for a sell), and gives up after 2 minutes.
  */
 class MomentumBreakoutEntryTest {
 
@@ -96,16 +96,16 @@ class MomentumBreakoutEntryTest {
     }
 
     @Test
-    void paperGivesUpAfterFiveMinutes() {
+    void paperGivesUpAfterTwoMinutes() {
         engine(false);
         MomentumPosition p = upSignal();
-        tick(1011, 315_000);                           // 10:05:15, still waiting
+        tick(1011, 135_000);                           // 10:02:15, still waiting
         assertEquals(Status.PENDING_ENTRY, p.status);
-        tick(1011, 316_000);                           // 10:05:16, five minutes after the check
+        tick(1011, 136_000);                           // 10:02:16, two minutes after the check
         assertEquals(Status.CLOSED, p.status);
-        assertTrue(p.exitReason.contains("did not go above 1012.0 by 10:05:16"), p.exitReason);
+        assertTrue(p.exitReason.contains("did not go above 1012.0 by 10:02:16"), p.exitReason);
         assertEquals(0, engine.openCount());
-        tick(1013, 320_000);                           // too late: no trade
+        tick(1013, 140_000);                           // too late: no trade
         assertEquals(Status.CLOSED, p.status);
         assertEquals(1, engine.positions().size());
     }
@@ -198,7 +198,7 @@ class MomentumBreakoutEntryTest {
         TickerManager ticker = mock(TickerManager.class);
         engine(false, ticker);
         MomentumPosition p = upSignal();
-        tick(1011, 316_000);                           // five minutes without going above the high
+        tick(1011, 136_000);                           // two minutes without going above the high
         assertEquals(Status.CLOSED, p.status);
         assertFalse(engine.universeSymbolsForTest().contains("ABC"));
         verify(ticker, timeout(2000)).unsubscribeToken(eq(new java.util.ArrayList<>(java.util.List.of(101L))), eq(true));

@@ -66,7 +66,7 @@ later, at 10:00:16), a close at least 0.8% above its open buys and 0.8% below se
 (MIS); the candle's high and low are not used (`momentum.signal-on-candle-close`; false brings back
 the older rolling 15-second window). The trade is not entered at once: it waits for the price to go
 above that candle's high (below its low for a sell) and is cancelled if that has not happened within
-5 minutes or by 15:15 (`momentum.entry-on-breakout`, `momentum.breakout-wait-seconds`). Live, this is an
+2 minutes or by 15:15 (`momentum.entry-on-breakout`, `momentum.breakout-wait-seconds`). Live, this is an
 SL entry order with the trigger at the high; if the price is already past the high when the candle
 is checked, it enters at once. For real trades, a waiting entry takes one of the open-trade slots. Each stock trades at most once a day, so once
 its trade closes, or its waiting entry is dropped, it is unsubscribed for the rest of the day
