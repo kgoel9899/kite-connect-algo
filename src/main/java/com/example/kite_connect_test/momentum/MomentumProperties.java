@@ -35,10 +35,28 @@ public class MomentumProperties {
     private double minTradedValue = 1_000_000;
 
     // ---- signal ----
-    /** Rolling window over which the move is measured. */
+    /** Length of the signal candle (or of the rolling window when signalOnCandleClose is false). */
     private int windowSeconds = 15;
-    /** Move inside the window that triggers an entry, in percent. */
+    /** Move that triggers an entry, in percent. */
     private double movePct = 0.8;
+    /**
+     * true: when a windowSeconds candle (10:00:00-10:00:15, 10:00:15-10:00:30...) ends, enter if its
+     * close is at least movePct away from its open. High and low are not used.
+     * false: the older rolling window, which enters on any tick that is movePct away from the window's low or high.
+     */
+    private boolean signalOnCandleClose = true;
+    /** A candle is checked this long after it ends, so ticks still on their way can land in it. */
+    private long candleCloseGraceMillis = 1000;
+
+    // ---- listing day ----
+    /** At the selection, leave out stocks whose open, high, low and last price are all the same: traded only in a call auction, as an IPO does before 10:00 on its listing day. */
+    private boolean excludeAuctionOnly = true;
+    /** Leave out stocks with no daily candle before today in Kite's history: they listed today. Checked in the background after the selection, and on the spot for a stock that signals before its check. */
+    private boolean excludeListingDay = true;
+    /** Days of daily history to look back over for an earlier candle. */
+    private int listingLookbackDays = 30;
+    /** Gap between two history calls; Kite allows 3 a second, shared with the other strategies. */
+    private long historyCallGapMillis = 400;
 
     // ---- exits ----
     /** Initial stop distance from entry, in percent. */

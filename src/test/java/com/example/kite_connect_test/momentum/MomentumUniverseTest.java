@@ -79,6 +79,7 @@ class MomentumUniverseTest {
 
         MomentumProperties p = new MomentumProperties();
         p.setLogDir(tmp.toString());
+        p.setExcludeListingDay(false);   // the history check has its own test
         long at955 = ZonedDateTime.of(2026, 12, 16, 9, 55, 0, 0, ZoneId.of("Asia/Kolkata")).toInstant().toEpochMilli();
         MomentumEngine engine = new MomentumEngine(p, ticker, kite, new MomentumEngineTest.FakeBroker(), new MomentumJournal(p), () -> at955);
         try {

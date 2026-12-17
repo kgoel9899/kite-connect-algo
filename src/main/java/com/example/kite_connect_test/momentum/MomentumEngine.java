@@ -10,6 +10,7 @@ import com.lmax.disruptor.dsl.Disruptor;
 import com.lmax.disruptor.dsl.ProducerType;
 import com.zerodhatech.kiteconnect.KiteConnect;
 import com.zerodhatech.kiteconnect.kitehttp.exceptions.KiteException;
+import com.zerodhatech.models.HistoricalData;
 import com.zerodhatech.models.Instrument;
 import com.zerodhatech.models.Order;
 import com.zerodhatech.models.Quote;
@@ -106,6 +107,13 @@ public class MomentumEngine implements TickListener {
     private RingBuffer<TickEvent> ring;
     private OrderDispatcher dispatcher;
     private ScheduledExecutorService scheduler;
+    /** Closes the signal candles at every candle boundary; its own thread so housekeeping can never delay it. */
+    private ScheduledExecutorService candleTimer;
+
+    /** Listing-day check per stock: true = has a daily candle before today, false = listed today. Absent = not checked yet. */
+    private final Map<Long, Boolean> listedBefore = new ConcurrentHashMap<>();
+    private final Object historyGate = new Object();
+    private long lastHistoryCallAt = 0;   // guarded by historyGate
 
     @Autowired
     public MomentumEngine(MomentumProperties props, TickerManager tickerManager, KiteConnect kiteConnect,
@@ -133,8 +141,10 @@ public class MomentumEngine implements TickListener {
             return;
         }
         shardCount = props.getShards() > 0 ? props.getShards() : Math.max(1, Runtime.getRuntime().availableProcessors());
+        // the candle timer publishes too, so the ring then has two producers
         disruptor = new Disruptor<>(TickEvent::new, props.getRingBufferSize(),
-                OrderDispatcher.named("momentum-shard-"), ProducerType.SINGLE, new BlockingWaitStrategy());
+                OrderDispatcher.named("momentum-shard-"),
+                props.isSignalOnCandleClose() ? ProducerType.MULTI : ProducerType.SINGLE, new BlockingWaitStrategy());
         @SuppressWarnings("unchecked")
         EventHandler<TickEvent>[] handlers = new EventHandler[shardCount];
         for (int i = 0; i < shardCount; i++) handlers[i] = new ShardHandler(i);
@@ -146,13 +156,18 @@ public class MomentumEngine implements TickListener {
                 props.getOrderThreads(), clock, stats);
         scheduler = Executors.newSingleThreadScheduledExecutor(OrderDispatcher.named("momentum-timer-"));
         scheduler.scheduleAtFixedRate(this::housekeeping, 1, 1, TimeUnit.SECONDS);
+        if (props.isSignalOnCandleClose()) {
+            candleTimer = Executors.newSingleThreadScheduledExecutor(OrderDispatcher.named("momentum-candles-"));
+            scheduleNextCandleClose();
+        }
 
         tickerManager.addRawTickConsumer(this::publish);
         // the stocks are picked at the selection time (09:55) from how much each has traded; housekeeping starts it
         tickerManager.addConnectedListener(this::maybeLoadUniverse);
         tickerManager.addListener(this);
-        logger.info("Momentum strategy ready: {} mode, {} shards, ring of {} slots, {}% in {}s, stop {}% trailing every {}%",
+        logger.info("Momentum strategy ready: {} mode, {} shards, ring of {} slots, {}% {} {}s, stop {}% trailing every {}%",
                 props.isLive() ? "LIVE" : "PAPER", shardCount, props.getRingBufferSize(), props.getMovePct(),
+                props.isSignalOnCandleClose() ? "open-to-close in each finished" : "inside a rolling",
                 props.getWindowSeconds(), props.getInitialStopPct(), props.getTrailStepPct());
     }
 
@@ -161,6 +176,7 @@ public class MomentumEngine implements TickListener {
         if (disruptor != null) disruptor.halt();
         if (dispatcher != null) dispatcher.close();
         if (scheduler != null) scheduler.shutdownNow();
+        if (candleTimer != null) candleTimer.shutdownNow();
     }
 
     /** For tests: stop everything, including the journal, so its files are closed. */
@@ -215,7 +231,7 @@ public class MomentumEngine implements TickListener {
         }
         logger.info("Momentum universe: {} NSE instruments; {} plain EQ stocks kept, {} ETFs and funds, {} in other series (-BE, -SM, bonds...) and {} non-equity left out; fetching previous close and circuit limits",
                 nse.size(), candidates.size(), funds, otherSeries, notEq);
-        int noQuote = 0, belowBand = 0, aboveBand = 0, thinVolume = 0, wideSpread = 0, batchNo = 0;
+        int noQuote = 0, belowBand = 0, aboveBand = 0, thinVolume = 0, wideSpread = 0, auctionOnly = 0, batchNo = 0;
         double minTraded = scaledMinTradedValue(nowIst());
         if (minTraded > props.getMinTradedValue()) {
             logger.info("Momentum universe: picking stocks late, at {}, so the traded-value bar is scaled from {} to {} rupees",
@@ -255,6 +271,13 @@ public class MomentumEngine implements TickListener {
                     }
                     continue;
                 }
+                if (props.isExcludeAuctionOnly() && tradedOnlyInAuction(q)) {
+                    auctionOnly++;
+                    logger.info("Momentum universe: leaving out {}: open, high, low and last price are all {}, so it has "
+                            + "traded only in a call auction (an IPO on its listing day, or a relisted stock)",
+                            inst.tradingsymbol, q.lastPrice);
+                    continue;
+                }
                 MomentumSymbol sym = new MomentumSymbol(inst.instrument_token, inst.tradingsymbol,
                         inst.tick_size, prevClose, q.lowerCircuitLimit, q.upperCircuitLimit, nextShard++ % shardCount);
                 universe.put(inst.instrument_token, sym);
@@ -268,9 +291,10 @@ public class MomentumEngine implements TickListener {
             Thread.sleep(1100); // quote endpoint allows about one call a second
         }
         logger.info("Momentum universe: {} stocks with previous close between {} and {} that traded at least {} rupees by {} "
-                        + "with a buy-sell gap of at most {}%; left out {} below, {} above, {} that traded less, {} with a wider gap, {} with no quote",
+                        + "with a buy-sell gap of at most {}%; left out {} below, {} above, {} that traded less, {} with a wider gap, "
+                        + "{} that traded only in an auction, {} with no quote",
                 universe.size(), props.getMinPrevClose(), props.getMaxPrevClose(), Math.round(minTraded),
-                nowIst().withNano(0), props.getMaxSpreadPct(), belowBand, aboveBand, thinVolume, wideSpread, noQuote);
+                nowIst().withNano(0), props.getMaxSpreadPct(), belowBand, aboveBand, thinVolume, wideSpread, auctionOnly, noQuote);
         long now0 = clock.getAsLong();
         for (Long token : universe.keySet()) lastTickAt.put(token, new AtomicLong(now0));
         List<Long> tokens = new ArrayList<>(universe.keySet());
@@ -291,6 +315,102 @@ public class MomentumEngine implements TickListener {
         if (universe.size() > 2500) {
             logger.warn("Momentum universe uses {} of the 3,000 instruments one Kite WebSocket allows", universe.size());
         }
+        if (props.isExcludeListingDay() && kiteConnect != null) {
+            Thread t = new Thread(this::checkListingDays, "momentum-listing-check");
+            t.setDaemon(true);
+            t.start();
+        }
+    }
+
+    /** Open, high, low and last price all equal, with volume traded: only a call auction has matched so far today. */
+    static boolean tradedOnlyInAuction(Quote q) {
+        if (q.ohlc == null || q.volumeTradedToday <= 0 || q.lastPrice <= 0) return false;
+        return q.ohlc.open == q.ohlc.high && q.ohlc.high == q.ohlc.low && q.ohlc.low == q.lastPrice;
+    }
+
+    // ------------------------------------------------------------------ listing day
+
+    /** Background pass over every picked stock, a few a second, right after the selection. */
+    private void checkListingDays() {
+        long t0 = clock.getAsLong();
+        int checked = 0, listedToday = 0, failed = 0;
+        for (Long token : new ArrayList<>(universe.keySet())) {
+            if (Thread.currentThread().isInterrupted() || squaredOff) return;
+            if (listedBefore.containsKey(token) || !universe.containsKey(token)) continue;
+            Boolean before = listedBeforeToday(token);
+            checked++;
+            if (before == null) failed++;
+            else if (!before) listedToday++;
+        }
+        logger.info("Momentum listing check: {} stocks checked in {} s; {} listed today and were dropped, {} could not be checked",
+                checked, (clock.getAsLong() - t0) / 1000, listedToday, failed);
+    }
+
+    /**
+     * True if Kite's daily history has a candle for the stock before today, false if it listed today
+     * (the stock is then dropped for the day), null if the history could not be read. The answer is
+     * kept for the day, so each stock costs at most one history call.
+     */
+    Boolean listedBeforeToday(long token) {
+        Boolean known = listedBefore.get(token);
+        if (known != null) return known;
+        MomentumSymbol sym = universe.get(token);
+        if (sym == null || kiteConnect == null) return null;
+        java.time.ZonedDateTime now = Instant.ofEpochMilli(clock.getAsLong()).atZone(IST);
+        HistoricalData h;
+        try {
+            synchronized (historyGate) {   // Kite allows 3 history calls a second, shared with the Nifty strategy
+                long wait = lastHistoryCallAt + props.getHistoryCallGapMillis() - System.currentTimeMillis();
+                if (wait > 0) Thread.sleep(wait);
+                lastHistoryCallAt = System.currentTimeMillis();
+            }
+            h = kiteConnect.getHistoricalData(Date.from(now.minusDays(props.getListingLookbackDays()).toInstant()),
+                    Date.from(now.toInstant()), String.valueOf(token), "day", false, false);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return null;
+        } catch (Exception | KiteException e) {
+            logger.warn("Momentum: could not read the daily history of {} to check its listing day ({}); it stays in",
+                    sym.tradingSymbol(), e instanceof KiteException ke ? ke.message : e.getMessage());
+            return null;
+        }
+        if (h == null || h.dataArrayList == null) {
+            logger.warn("Momentum: no daily history came back for {}; it stays in", sym.tradingSymbol());
+            return null;
+        }
+        String today = now.toLocalDate().toString();
+        boolean before = false;
+        for (HistoricalData c : h.dataArrayList) {
+            if (c.timeStamp != null && c.timeStamp.length() >= 10 && c.timeStamp.substring(0, 10).compareTo(today) < 0) {
+                before = true;
+                break;
+            }
+        }
+        listedBefore.put(token, before);
+        if (!before) dropListedToday(sym);
+        return before;
+    }
+
+    /** A stock that listed today is left out for the day, like a silent one. */
+    private void dropListedToday(MomentumSymbol sym) {
+        long token = sym.token();
+        MomentumPosition pos = openByToken.get(token);
+        if (pos != null) {
+            logger.info("Momentum {}: closing {} because it listed today", pos.id, sym.tradingSymbol());
+            exit(pos, "listed today");
+        }
+        blockedForDay.add(token);
+        universe.remove(token);
+        lastTickAt.remove(token);
+        silent.remove(token);
+        if (tickerManager != null) {
+            try {
+                tickerManager.unsubscribeToken(new ArrayList<>(List.of(token)), true);
+            } catch (Exception e) {
+                logger.warn("Momentum: could not unsubscribe {} ({})", sym.tradingSymbol(), e.getMessage());
+            }
+        }
+        logger.info("Momentum: {} has no daily candle before today, so it listed today; dropped for the day", sym.tradingSymbol());
     }
 
     /**
@@ -363,6 +483,8 @@ public class MomentumEngine implements TickListener {
         final MomentumSymbol sym;
         final PriceWindow window;
         final CandleBuilder candle;
+        /** The candle the signal is read from (windowSeconds long), when signalOnCandleClose is on. */
+        final CandleBuilder signalCandle;
         final boolean traced;
         long lastExchangeAt;
         long lastArrivalAt;
@@ -375,6 +497,7 @@ public class MomentumEngine implements TickListener {
             this.sym = sym;
             this.window = new PriceWindow(props.getWindowSeconds() * 1000L, props.getMovePct());
             this.candle = props.getCandleSeconds() > 0 ? new CandleBuilder(props.getCandleSeconds() * 1000L) : null;
+            this.signalCandle = props.isSignalOnCandleClose() ? new CandleBuilder(props.getWindowSeconds() * 1000L) : null;
             this.traced = isTraced(sym);
         }
     }
@@ -390,6 +513,14 @@ public class MomentumEngine implements TickListener {
         @Override
         public void onEvent(TickEvent e, long sequence, boolean endOfBatch) {
             if (e.shard != shard) return;
+            if (e.closeCandles) {
+                try {
+                    closeEndedCandles(states, e.closeCandlesAt, clock.getAsLong());
+                } catch (Throwable ex) {
+                    logger.error("Momentum shard {} failed while closing candles", shard, ex);
+                }
+                return;
+            }
             stats.ticksHandled.increment();
             stats.intervalHandled.increment();
             long lag = clock.getAsLong() - e.receivedAtMillis;
@@ -416,6 +547,92 @@ public class MomentumEngine implements TickListener {
         onTick(testStates, token, ltp, atMillis, exchangeAtMillis, volume);
     }
 
+    /** What the candle timer does at a boundary, run synchronously for tests. */
+    void closeCandlesForTest(long cutoffMillis) {
+        closeEndedCandles(testStates, cutoffMillis, clock.getAsLong());
+    }
+
+    // ------------------------------------------------------------------ signal candles
+
+    /** Wakes up just after each candle boundary (grace included) and asks every shard to close its ended candles. */
+    private void scheduleNextCandleClose() {
+        long len = props.getWindowSeconds() * 1000L;
+        long now = clock.getAsLong();
+        long nextBoundary = now - Math.floorMod(now, len) + len;
+        long grace = props.getCandleCloseGraceMillis();
+        // the grace of the boundary just passed may not have run out yet
+        long boundary = nextBoundary - len + grace > now ? nextBoundary - len : nextBoundary;
+        long fireAt = boundary + grace;
+        candleTimer.schedule(() -> {
+            try {
+                publishCandleClose(boundary);
+            } catch (Throwable ex) {
+                logger.error("Momentum: could not ask the shards to close candles", ex);
+            } finally {
+                if (!candleTimer.isShutdown()) scheduleNextCandleClose();
+            }
+        }, Math.max(0, fireAt - now), TimeUnit.MILLISECONDS);
+    }
+
+    private void publishCandleClose(long cutoffMillis) {
+        if (ring == null || !universeLoaded) return;
+        long now = clock.getAsLong();
+        for (int i = 0; i < shardCount; i++) {
+            long seq = ring.next();
+            try {
+                ring.get(seq).setCloseCandles(cutoffMillis, now, i);
+            } finally {
+                ring.publish(seq);
+            }
+        }
+    }
+
+    /** Closes every signal candle of this shard that ended at or before the cutoff and checks it for a signal. */
+    private void closeEndedCandles(Map<Long, SymbolState> states, long cutoffMillis, long nowMillis) {
+        for (SymbolState st : states.values()) {
+            if (st.signalCandle == null || !universe.containsKey(st.sym.token())) continue;
+            CandleBuilder.Candle c = st.signalCandle.closeIfEnded(cutoffMillis);
+            if (c != null) onSignalCandle(st, c, st.lastPrice, nowMillis);
+        }
+    }
+
+    /**
+     * A finished signal candle: a move of at least movePct from its open to its close is a signal.
+     * High and low are not used, and a candle that started before the entry start time is ignored.
+     */
+    private void onSignalCandle(SymbolState st, CandleBuilder.Candle c, double ltp, long atMillis) {
+        if (c.open() <= 0 || ltp <= 0) return;
+        double movePct = (c.close() - c.open()) / c.open() * 100;
+        double size = Math.abs(movePct);
+        if (st.traced) {
+            logger.info("TRACE {} signal candle {} O {} H {} L {} C {} ({}%) ticks {}", st.sym.tradingSymbol(),
+                    timeIst(c.startMillis()), c.open(), c.high(), c.low(), c.close(), fmt2(movePct), c.ticks());
+        }
+        if (size >= props.getMovePct()) {
+            boolean up = movePct > 0;
+            if (Instant.ofEpochMilli(c.startMillis()).atZone(IST).toLocalTime().isBefore(props.getEntryStart())) {
+                logger.debug("Momentum {} {} candle {} started before {}; not used", st.sym.tradingSymbol(), up ? "UP" : "DOWN",
+                        timeIst(c.startMillis()), props.getEntryStart());
+                return;
+            }
+            MomentumPosition pos = openByToken.get(st.sym.token());
+            if (pos != null) {
+                logger.debug("Momentum {} {} candle while trade {} is open; no new entry", st.sym.tradingSymbol(),
+                        up ? "UP" : "DOWN", pos.id);
+                return;
+            }
+            stats.signals.increment();
+            logger.info("Momentum SIGNAL {} {}: {}s candle from {} opened {} and closed {} ({}%), high {} low {}, {} ticks; price now {}",
+                    st.sym.tradingSymbol(), up ? "UP" : "DOWN", props.getWindowSeconds(), timeIst(c.startMillis()),
+                    c.open(), c.close(), fmt2(movePct), c.high(), c.low(), c.ticks(), ltp);
+            onSignal(st.sym, up, ltp, c.open(), atMillis);
+        } else if (props.getNearMissFraction() > 0 && size >= props.getMovePct() * props.getNearMissFraction()) {
+            stats.nearMisses.increment();
+            logger.debug("Momentum near miss {}: {}s candle from {} moved {}% open to close (needs {}%)", st.sym.tradingSymbol(),
+                    props.getWindowSeconds(), timeIst(c.startMillis()), fmt2(movePct), props.getMovePct());
+        }
+    }
+
     private void onTick(Map<Long, SymbolState> states, long token, double ltp, long atMillis,
                         long exchangeAtMillis, long volume) {
         SymbolState st = states.get(token);
@@ -430,6 +647,26 @@ public class MomentumEngine implements TickListener {
         MomentumPosition pos = openByToken.get(token);
         if (pos != null) manage(pos, ltp);
 
+        if (st.signalCandle != null) {
+            if (st.traced) {
+                logger.info("TRACE {} tick #{}: ltp {} exch {} vol {}", st.sym.tradingSymbol(), st.ticks, ltp,
+                        exchangeAtMillis == 0 ? "-" : timeIst(exchangeAtMillis), volume);
+            }
+            // bucketed by exchange time, so a tick that arrives a moment late still lands in its own candle
+            CandleBuilder.Candle closed = st.signalCandle.onTick(exchangeAtMillis > 0 ? exchangeAtMillis : atMillis, ltp, volume);
+            if (closed != null) onSignalCandle(st, closed, ltp, atMillis);
+        } else {
+            rollingWindowSignal(st, pos, ltp, atMillis, exchangeAtMillis, volume);
+        }
+        writeCandle(st, ltp, atMillis, exchangeAtMillis, volume);
+        st.lastPrice = ltp;
+        st.lastArrivalAt = atMillis;
+        st.ticks++;
+    }
+
+    /** The older signal: a tick movePct away from the low or high of the last windowSeconds. */
+    private void rollingWindowSignal(SymbolState st, MomentumPosition pos, double ltp, long atMillis,
+                                     long exchangeAtMillis, long volume) {
         PriceWindow w = st.window;
         PriceWindow.Signal s = w.onTick(atMillis, ltp);
         if (st.traced) {
@@ -463,7 +700,10 @@ public class MomentumEngine implements TickListener {
                         up >= down ? "up" : "down", fmt2(best), props.getWindowSeconds(), props.getMovePct());
             }
         }
+    }
 
+    /** The candles written to momentum-candles-&lt;date&gt;.csv. */
+    private void writeCandle(SymbolState st, double ltp, long atMillis, long exchangeAtMillis, long volume) {
         if (st.candle != null) {
             CandleBuilder.Candle c = st.candle.onTick(exchangeAtMillis > 0 ? exchangeAtMillis : atMillis, ltp, volume);
             if (c != null) {
@@ -475,9 +715,6 @@ public class MomentumEngine implements TickListener {
                 }
             }
         }
-        st.lastPrice = ltp;
-        st.lastArrivalAt = atMillis;
-        st.ticks++;
     }
 
     /** Late, out-of-order and jumpy ticks: the signs of ticks Kite did not deliver, or delivered late. */
@@ -517,6 +754,9 @@ public class MomentumEngine implements TickListener {
 
     private void onSignal(MomentumSymbol sym, boolean up, double ltp, double reference, long atMillis) {
         String skip = entryBlocker(sym, up, ltp);
+        if (skip == null && props.isExcludeListingDay() && Boolean.FALSE.equals(listedBeforeToday(sym.token()))) {
+            skip = "listed today";   // not checked in the background yet, so checked now
+        }
         if (skip != null) {
             logger.info("Momentum {} {} signal skipped: {}", sym.tradingSymbol(), up ? "UP" : "DOWN", skip);
             journal.signal(sym, up, ltp, reference, "skipped: " + skip);

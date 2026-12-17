@@ -36,6 +36,7 @@ class MomentumEngineTest {
         MomentumProperties p = new MomentumProperties();
         p.setLive(live);
         p.setLogDir(tmp.toString());
+        p.setSignalOnCandleClose(false);   // these tests are about entries and exits, so they use the quick rolling-window signal
         engine = new MomentumEngine(p, null, null, broker, new MomentumJournal(p), this::now);
         engine.startOrdersOnlyForTest();
         engine.addToUniverse(ABC);

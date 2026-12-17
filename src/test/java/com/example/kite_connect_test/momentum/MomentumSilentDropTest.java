@@ -31,6 +31,7 @@ class MomentumSilentDropTest {
         when(ticker.isConnected()).thenReturn(true);
         MomentumProperties p = new MomentumProperties();
         p.setLogDir(tmp.toString());
+        p.setSignalOnCandleClose(false);
         MomentumEngine engine = new MomentumEngine(p, ticker, null, new MomentumEngineTest.FakeBroker(),
                 new MomentumJournal(p), now::get);
         try {
@@ -61,6 +62,7 @@ class MomentumSilentDropTest {
         when(ticker.isConnected()).thenReturn(false);
         MomentumProperties p = new MomentumProperties();
         p.setLogDir(tmp.toString());
+        p.setSignalOnCandleClose(false);
         MomentumEngine engine = new MomentumEngine(p, ticker, null, new MomentumEngineTest.FakeBroker(),
                 new MomentumJournal(p), () -> 0L);
         try {

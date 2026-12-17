@@ -54,9 +54,16 @@ or gilt funds are left out (`momentum.exclude-funds`), and so is any stock whose
 best sell price are more than 0.25% apart at 09:55 (`momentum.max-spread-pct`). The app's page
 shows momentum's trades in a Momentum Trades table under Trade History. A stock that sends no tick
 for a minute is treated as illiquid: any trade open in it is closed and it is dropped for the
-day (`momentum.drop-silent-stocks`). From 10:00, when a
-stock moves 0.8% inside any rolling 15-second window it buys (up move) or sells short (down move)
-intraday (MIS). The stop starts 2% away and trails in 1% steps: at +1% profit it moves to -1%,
+day (`momentum.drop-silent-stocks`). A stock that listed today, such as a new IPO, is left out
+too: after 09:55 each picked stock's daily history is checked a few a second, and a stock with no
+daily candle before today is dropped (`momentum.exclude-listing-day`; a stock that signals before
+its turn is checked on the spot). At 09:55 a stock whose open, high, low and last price are all the
+same has only traded in a call auction, as an IPO does before 10:00 on its first day, and is left
+out at once (`momentum.exclude-auction-only`). From 10:00, each stock's ticks are cut into
+15-second candles (10:00:00-10:00:15, 10:00:15-10:00:30...). When a candle ends (checked one second
+later, at 10:00:16), a close at least 0.8% above its open buys and 0.8% below sells short, intraday
+(MIS); the candle's high and low are not used (`momentum.signal-on-candle-close`; false brings back
+the older rolling 15-second window). The stop starts 2% away and trails in 1% steps: at +1% profit it moves to -1%,
 at +2% to cost, at +3% to +1%, and so on. New momentum trades stop at 15:15 and everything is
 squared off at 15:20, before Zerodha's 15:25 MIS auto square-off. The other strategies keep
 their own timings.
@@ -123,8 +130,10 @@ uploads the `logs/` folder to S3 at shutdown. Search the file for these prefixes
 | `Momentum jump` | A move of `jump-pct` or more between two ticks of one stock, the usual sign of ticks that never arrived (Kite has no sequence numbers). |
 | `sent no tick for` / `ticking again` | Stocks silent for `silent-symbol-seconds` in market hours, and when they come back. |
 | `waited ... ms in the ring` | A shard fell behind by more than `queue-lag-warn-millis`. |
-| `Momentum SIGNAL` | A 0.8% move: from, to, the window's min and max and how many ticks it held. |
-| `near miss` (DEBUG) | A move that reached `near-miss-fraction` of the threshold but did not signal, for tuning. |
+| `Momentum SIGNAL` | A 15-second candle that closed 0.8% or more from its open: its start time, open, close, high, low, tick count and the price now. |
+| `near miss` (DEBUG) | A candle whose open-to-close move reached `near-miss-fraction` of the threshold but did not signal, for tuning. |
+| `listed today` / `listing check` | A stock dropped because it has no daily candle before today, and the summary of the background check. |
+| `traded only in a call auction` | A stock left out at 09:55 because its open, high, low and last price were all the same. |
 | `signal skipped` | Why a signal did not become a trade (hours, limits, already traded, paused). |
 | `PAPER: would place` | What paper mode would have sent. |
 | `Kite place / modify / cancel` | Each Kite call with its result and how long it took (WARN over 1 s). |

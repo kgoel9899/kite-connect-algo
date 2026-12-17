@@ -15,6 +15,9 @@ public final class CandleBuilder {
     private double open, high, low, close;
     private long volumeAtStart, lastVolume;
     private int ticks;
+    /** End of the last candle closed; a late tick from that period or earlier is not put in a new candle. */
+    private long closedThrough = Long.MIN_VALUE;
+    private long lateTicksDropped;
 
     public CandleBuilder(long lengthMillis) {
         this.lengthMillis = lengthMillis;
@@ -24,8 +27,13 @@ public final class CandleBuilder {
     public Candle onTick(long timeMillis, double price, long volumeToday) {
         long bucket = timeMillis - Math.floorMod(timeMillis, lengthMillis);
         Candle closed = null;
+        if (start < 0 && bucket < closedThrough) {   // its candle was already closed by closeIfEnded
+            lateTicksDropped++;
+            return null;
+        }
         if (start >= 0 && bucket > start) {   // an out-of-order tick from an earlier period stays in the current candle
             closed = current();
+            closedThrough = start + lengthMillis;
             start = -1;
         }
         if (start < 0) {
@@ -40,6 +48,23 @@ public final class CandleBuilder {
         if (volumeToday > lastVolume) lastVolume = volumeToday;   // volume today only grows; an out-of-order tick may carry an older figure
         ticks++;
         return closed;
+    }
+
+    /**
+     * Closes the current candle if it ended at or before {@code cutoffMillis}, for a stock that has not
+     * ticked since its candle ended. Returns the closed candle, or null.
+     */
+    public Candle closeIfEnded(long cutoffMillis) {
+        if (start < 0 || start + lengthMillis > cutoffMillis) return null;
+        Candle c = current();
+        closedThrough = start + lengthMillis;
+        start = -1;
+        return c;
+    }
+
+    /** Ticks that arrived after their candle had been closed and were left out. */
+    public long lateTicksDropped() {
+        return lateTicksDropped;
     }
 
     private Candle current() {
