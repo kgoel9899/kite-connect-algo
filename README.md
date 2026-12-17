@@ -48,7 +48,7 @@ on only once the logs justify it.
 ## 15-second momentum strategy
 
 Package `momentum`. At 09:55 it picks the NSE stocks whose previous close is between ₹200 and
-₹6,000 and that have traded at least ₹1 crore so far that day (`momentum.min-traded-value`,
+₹6,000 and that have traded at least ₹50 lakh so far that day (`momentum.min-traded-value`,
 volume times average price), and watches only those for the rest of the day. ETFs and liquid
 or gilt funds are left out (`momentum.exclude-funds`), and so is any stock whose best buy and
 best sell price are more than 0.25% apart at 09:55 (`momentum.max-spread-pct`). The app's page
