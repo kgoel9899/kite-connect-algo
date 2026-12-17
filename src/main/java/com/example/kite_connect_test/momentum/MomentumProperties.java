@@ -24,7 +24,7 @@ public class MomentumProperties {
     /** Previous day's close must be at least this (rupees). */
     private double minPrevClose = 200;
     /** Previous day's close must be at most this (rupees). */
-    private double maxPrevClose = 20000;
+    private double maxPrevClose = 6000;
     /** At the selection time the best buy and sell prices must be within this percent of each other. */
     private double maxSpreadPct = 0.25;
     /** Leave out ETFs and liquid or gilt funds, which barely move. */
