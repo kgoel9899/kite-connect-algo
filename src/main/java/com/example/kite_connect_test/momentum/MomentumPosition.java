@@ -38,6 +38,8 @@ public final class MomentumPosition {
     String stopOrderId;
     /** Stop level the trailing rule wants; the order worker brings the broker order up to it. */
     volatile double desiredStopPct;
+    /** Highest stop level a modify has been sent for; guarded by this object's lock. */
+    double stopPctInFlight = Double.NEGATIVE_INFINITY;
     final AtomicBoolean stopModifyQueued = new AtomicBoolean(false);
 
     String exitOrderId;

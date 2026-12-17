@@ -1175,7 +1175,9 @@ public class MomentumEngine implements TickListener {
         synchronized (pos) {
             if (pos.status != Status.OPEN || pos.stopOrderId == null) return;
             want = pos.desiredStopPct;
-            if (want <= pos.stopPct + 1e-9) return;
+            // A modify for this level (or a higher one) may already be with the broker: send it once
+            if (want <= Math.max(pos.stopPct, pos.stopPctInFlight) + 1e-9) return;
+            pos.stopPctInFlight = want;
             trigger = StopMath.stopTrigger(pos.isLong, pos.entryPrice, want, pos.symbol.tickSize());
             limit = StopMath.stopLimit(pos.isLong, trigger, props.getStopLimitBufferPct(), pos.symbol.tickSize());
             orderId = pos.stopOrderId;
@@ -1184,14 +1186,17 @@ public class MomentumEngine implements TickListener {
         try {
             broker.modifyStopLimit(orderId, qty, trigger, limit);
             synchronized (pos) {
-                pos.stopPct = want;
-                pos.stopTrigger = trigger;
+                if (want > pos.stopPct) {   // a later, higher modify may have finished first
+                    pos.stopPct = want;
+                    pos.stopTrigger = trigger;
+                }
             }
             journal.event(pos, "trail");
             logger.info("Momentum {}: stop for {} moved to {}% at trigger {}", pos.id, pos.symbol.tradingSymbol(), fmt2(want), trigger);
         } catch (Exception e) {
             boolean crossed;
             synchronized (pos) {
+                if (pos.stopPctInFlight == want) pos.stopPctInFlight = pos.stopPct;   // let a later tick try again
                 crossed = pos.status == Status.OPEN
                         && (pos.isLong ? pos.lastPrice <= trigger : pos.lastPrice >= trigger);
             }
