@@ -23,6 +23,12 @@ public final class MomentumPosition {
     double entryPrice;
     String entryOrderId;
     long entryPlacedAtMillis;
+    /** Breakout entry: enter only once the price reaches this (0 means enter at once). */
+    double entryTrigger;
+    /** Breakout entry: give up waiting at this time. */
+    long entryWaitUntilMillis;
+    /** Breakout entry (live): the SL entry order has triggered and now rests as a limit. */
+    boolean entryTriggered;
 
     /** Stop in percent of entry; -2 means 2% against the trade. */
     double stopPct;

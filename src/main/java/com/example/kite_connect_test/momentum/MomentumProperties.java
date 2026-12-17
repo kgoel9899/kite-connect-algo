@@ -91,6 +91,13 @@ public class MomentumProperties {
     private double exitBufferPct = 1.5;
     /** Cancel an entry order that has not filled after this long. */
     private int entryTimeoutSeconds = 5;
+    /**
+     * After a candle signal, wait for the price to go above the signal candle's high (below its low
+     * for a sell) before entering, instead of entering at once. Live, this is an SL entry order.
+     */
+    private boolean entryOnBreakout = true;
+    /** Cancel a breakout entry that has not triggered after this long, in seconds. Never waits past entry-end. */
+    private int breakoutWaitSeconds = 300;
     /** Drop an entry that waited in the order queue longer than this. */
     private int maxEntryQueueMillis = 2000;
 

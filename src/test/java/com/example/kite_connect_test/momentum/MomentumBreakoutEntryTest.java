@@ -1,0 +1,175 @@
+package com.example.kite_connect_test.momentum;
+
+import com.example.kite_connect_test.momentum.MomentumPosition.Status;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import java.nio.file.Path;
+import java.time.ZoneId;
+import java.time.ZonedDateTime;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.BooleanSupplier;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+/**
+ * After a candle signal the entry waits for the price to go above the signal candle's high (below
+ * its low for a sell), and gives up after 5 minutes.
+ */
+class MomentumBreakoutEntryTest {
+
+    private static final long TEN_AM = ZonedDateTime.of(2026, 12, 17, 10, 0, 0, 0, ZoneId.of("Asia/Kolkata"))
+            .toInstant().toEpochMilli();
+    private static final MomentumSymbol ABC = new MomentumSymbol(101, "ABC", 0.05, 1000, 800, 1200, 0);
+
+    @TempDir
+    Path tmp;
+    private final AtomicLong clock = new AtomicLong(TEN_AM);
+    private MomentumEngine engine;
+    private MomentumEngineTest.FakeBroker broker;
+
+    private MomentumEngine engine(boolean live) {
+        MomentumProperties p = new MomentumProperties();
+        p.setLogDir(tmp.toString());
+        p.setLive(live);
+        p.setExcludeListingDay(false);
+        broker = new MomentumEngineTest.FakeBroker();
+        engine = new MomentumEngine(p, null, null, broker, new MomentumJournal(p), clock::get);
+        engine.startOrdersOnlyForTest();
+        engine.addToUniverse(ABC);
+        return engine;
+    }
+
+    @AfterEach
+    void stop() {
+        if (engine != null) engine.stopAll();
+    }
+
+    private void tick(double price, long ms) {
+        clock.set(TEN_AM + ms);
+        engine.onTickForTest(ABC.token(), price, TEN_AM + ms);
+    }
+
+    private void closeAt(long boundaryMs) {
+        clock.set(TEN_AM + boundaryMs + 1000);
+        engine.closeCandlesForTest(TEN_AM + boundaryMs);
+    }
+
+    /** 10:00:00-10:00:15 opens 1000, reaches 1012 and closes 1009 (+0.9%), checked at 10:00:16. */
+    private MomentumPosition upSignal() {
+        tick(1000, 0);
+        tick(1012, 5_000);
+        tick(1009, 10_000);
+        closeAt(15_000);
+        assertEquals(1, engine.positions().size());
+        return engine.positions().get(0);
+    }
+
+    @Test
+    void paperWaitsAboveTheHighThenFills() {
+        engine(false);
+        MomentumPosition p = upSignal();
+        assertEquals(Status.PENDING_ENTRY, p.status);
+        assertEquals(1012, p.entryTrigger, 1e-9);
+        assertEquals(1, engine.openCount());          // the waiting entry holds a slot
+        tick(1011.5, 17_000);                          // not above the high yet
+        assertEquals(Status.PENDING_ENTRY, p.status);
+        tick(1012.5, 40_000);                          // goes above 1012
+        assertEquals(Status.OPEN, p.status);
+        assertTrue(p.isLong);
+        assertEquals(1012.5, p.entryPrice, 1e-9);
+        assertEquals(p.requestedQty, p.qty);
+    }
+
+    @Test
+    void paperGivesUpAfterFiveMinutes() {
+        engine(false);
+        MomentumPosition p = upSignal();
+        tick(1011, 315_000);                           // 10:05:15, still waiting
+        assertEquals(Status.PENDING_ENTRY, p.status);
+        tick(1011, 316_000);                           // 10:05:16, five minutes after the check
+        assertEquals(Status.CLOSED, p.status);
+        assertTrue(p.exitReason.contains("did not go above 1012.0 by 10:05:16"), p.exitReason);
+        assertEquals(0, engine.openCount());
+        tick(1013, 320_000);                           // too late: no trade
+        assertEquals(Status.CLOSED, p.status);
+        assertEquals(1, engine.positions().size());
+    }
+
+    @Test
+    void sellWaitsBelowTheLow() {
+        engine(false);
+        tick(1000, 15_000);
+        tick(985, 20_000);
+        tick(990, 29_000);                             // -1.0% open to close, low 985
+        closeAt(30_000);
+        MomentumPosition p = engine.positions().get(0);
+        assertFalse(p.isLong);
+        assertEquals(Status.PENDING_ENTRY, p.status);
+        assertEquals(985, p.entryTrigger, 1e-9);
+        tick(986, 35_000);
+        assertEquals(Status.PENDING_ENTRY, p.status);
+        tick(984.5, 40_000);
+        assertEquals(Status.OPEN, p.status);
+        assertEquals(984.5, p.entryPrice, 1e-9);
+    }
+
+    @Test
+    void entersAtOnceWhenThePriceIsAlreadyAboveTheHigh() {
+        engine(false);
+        tick(1000, 0);
+        tick(1009, 14_000);                            // high and close 1009
+        tick(1010, 15_200);                            // closes the candle, already above its high
+        MomentumPosition p = engine.positions().get(0);
+        assertEquals(Status.OPEN, p.status);
+        assertEquals(1010, p.entryPrice, 1e-9);
+    }
+
+    @Test
+    void squareOffDropsAWaitingEntry() {
+        engine(false);
+        MomentumPosition p = upSignal();
+        engine.exitAll("square-off");
+        assertEquals(Status.CLOSED, p.status);
+        assertEquals("square-off", p.exitReason);
+        assertEquals(0, engine.openCount());
+        tick(1013, 20_000);
+        assertEquals(Status.CLOSED, p.status);
+    }
+
+    @Test
+    void liveSendsAnSlBuyWithTheTriggerAtTheHigh() throws Exception {
+        engine(true);
+        MomentumPosition p = upSignal();
+        await(() -> !broker.calls.isEmpty());
+        String call = broker.calls.get(0);
+        assertTrue(call.startsWith("placeStopLimit ABC BUY " + p.requestedQty + " trg 1012.0 lmt 1017.1"), call);
+        await(() -> p.entryOrderId != null);
+        engine.onOrderUpdate(MomentumEngineTest.update(p.entryOrderId, "TRIGGER PENDING", 0, 0));
+        assertEquals(Status.PENDING_ENTRY, p.status);
+        engine.onOrderUpdate(MomentumEngineTest.update(p.entryOrderId, "COMPLETE", p.requestedQty, 1012.4));
+        assertEquals(Status.OPEN, p.status);
+        assertEquals(1012.4, p.entryPrice, 1e-9);
+        await(() -> broker.calls.stream().anyMatch(c -> c.startsWith("placeStopLimit ABC SELL")));   // the trade's stop
+    }
+
+    @Test
+    void liveEntryCancelledUntriggeredSaysWhy() throws Exception {
+        engine(true);
+        MomentumPosition p = upSignal();
+        await(() -> p.entryOrderId != null);
+        engine.onOrderUpdate(MomentumEngineTest.update(p.entryOrderId, "CANCELLED", 0, 0));
+        assertEquals(Status.CLOSED, p.status);
+        assertTrue(p.exitReason.contains("did not go above 1012.0"), p.exitReason);
+        assertEquals(0, engine.openCount());
+    }
+
+    private static void await(BooleanSupplier cond) throws InterruptedException {
+        long end = System.currentTimeMillis() + 3000;
+        while (!cond.getAsBoolean()) {
+            if (System.currentTimeMillis() > end) fail("timed out");
+            Thread.sleep(10);
+        }
+    }
+}

@@ -38,6 +38,7 @@ class MomentumCandleSignalTest {
         MomentumProperties p = new MomentumProperties();
         p.setLogDir(tmp.toString());
         p.setHistoryCallGapMillis(0);
+        p.setEntryOnBreakout(false);   // these tests are about the signal; MomentumBreakoutEntryTest covers the wait above the high
         engine = new MomentumEngine(p, ticker, kite, new MomentumEngineTest.FakeBroker(), new MomentumJournal(p), clock::get);
         engine.startOrdersOnlyForTest();
         engine.addToUniverse(ABC);

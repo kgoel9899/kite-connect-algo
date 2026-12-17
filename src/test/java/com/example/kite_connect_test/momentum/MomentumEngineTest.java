@@ -210,7 +210,7 @@ class MomentumEngineTest {
 
     // ------------------------------------------------------------------ helpers
 
-    private static Order update(String id, String status, int filled, double avg) {
+    static Order update(String id, String status, int filled, double avg) {
         Order o = new Order();
         o.orderId = id;
         o.status = status;

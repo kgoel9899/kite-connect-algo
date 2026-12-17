@@ -63,7 +63,11 @@ out at once (`momentum.exclude-auction-only`). From 10:00, each stock's ticks ar
 15-second candles (10:00:00-10:00:15, 10:00:15-10:00:30...). When a candle ends (checked one second
 later, at 10:00:16), a close at least 0.8% above its open buys and 0.8% below sells short, intraday
 (MIS); the candle's high and low are not used (`momentum.signal-on-candle-close`; false brings back
-the older rolling 15-second window). The stop starts 2% away and trails in 1% steps: at +1% profit it moves to -1%,
+the older rolling 15-second window). The trade is not entered at once: it waits for the price to go
+above that candle's high (below its low for a sell) and is cancelled if that has not happened within
+5 minutes or by 15:15 (`momentum.entry-on-breakout`, `momentum.breakout-wait-seconds`). Live, this is an
+SL entry order with the trigger at the high; if the price is already past the high when the candle
+is checked, it enters at once. A waiting entry takes one of the open-trade slots. The stop starts 2% away and trails in 1% steps: at +1% profit it moves to -1%,
 at +2% to cost, at +3% to +1%, and so on. New momentum trades stop at 15:15 and everything is
 squared off at 15:20, before Zerodha's 15:25 MIS auto square-off. The other strategies keep
 their own timings.
@@ -131,6 +135,7 @@ uploads the `logs/` folder to S3 at shutdown. Search the file for these prefixes
 | `sent no tick for` / `ticking again` | Stocks silent for `silent-symbol-seconds` in market hours, and when they come back. |
 | `waited ... ms in the ring` | A shard fell behind by more than `queue-lag-warn-millis`. |
 | `Momentum SIGNAL` | A 15-second candle that closed 0.8% or more from its open: its start time, open, close, high, low, tick count and the price now. |
+| `waiting to BUY/SELL` | A signal whose entry waits for the price to pass the candle's high or low, and until when. `price did not go above ... by` is one that gave up. |
 | `near miss` (DEBUG) | A candle whose open-to-close move reached `near-miss-fraction` of the threshold but did not signal, for tuning. |
 | `listed today` / `listing check` | A stock dropped because it has no daily candle before today, and the summary of the background check. |
 | `traded only in a call auction` | A stock left out at 09:55 because its open, high, low and last price were all the same. |

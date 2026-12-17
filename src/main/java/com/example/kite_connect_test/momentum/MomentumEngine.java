@@ -165,10 +165,14 @@ public class MomentumEngine implements TickListener {
         // the stocks are picked at the selection time (09:55) from how much each has traded; housekeeping starts it
         tickerManager.addConnectedListener(this::maybeLoadUniverse);
         tickerManager.addListener(this);
-        logger.info("Momentum strategy ready: {} mode, {} shards, ring of {} slots, {}% {} {}s, stop {}% trailing every {}%",
+        logger.info("Momentum strategy ready: {} mode, {} shards, ring of {} slots, {}% {} {}s, {}, stop {}% trailing every {}%",
                 props.isLive() ? "LIVE" : "PAPER", shardCount, props.getRingBufferSize(), props.getMovePct(),
                 props.isSignalOnCandleClose() ? "open-to-close in each finished" : "inside a rolling",
-                props.getWindowSeconds(), props.getInitialStopPct(), props.getTrailStepPct());
+                props.getWindowSeconds(),
+                props.isSignalOnCandleClose() && props.isEntryOnBreakout()
+                        ? "entry waits up to " + props.getBreakoutWaitSeconds() + "s for the candle's high or low"
+                        : "entry at once",
+                props.getInitialStopPct(), props.getTrailStepPct());
     }
 
     @PreDestroy
@@ -625,7 +629,8 @@ public class MomentumEngine implements TickListener {
             logger.info("Momentum SIGNAL {} {}: {}s candle from {} opened {} and closed {} ({}%), high {} low {}, {} ticks; price now {}",
                     st.sym.tradingSymbol(), up ? "UP" : "DOWN", props.getWindowSeconds(), timeIst(c.startMillis()),
                     c.open(), c.close(), fmt2(movePct), c.high(), c.low(), c.ticks(), ltp);
-            onSignal(st.sym, up, ltp, c.open(), atMillis);
+            double breakout = props.isEntryOnBreakout() ? (up ? c.high() : c.low()) : 0;
+            onSignal(st.sym, up, ltp, c.open(), atMillis, breakout);
         } else if (props.getNearMissFraction() > 0 && size >= props.getMovePct() * props.getNearMissFraction()) {
             stats.nearMisses.increment();
             logger.debug("Momentum near miss {}: {}s candle from {} moved {}% open to close (needs {}%)", st.sym.tradingSymbol(),
@@ -645,7 +650,10 @@ public class MomentumEngine implements TickListener {
         checkTickQuality(st, ltp, atMillis, exchangeAtMillis);
 
         MomentumPosition pos = openByToken.get(token);
-        if (pos != null) manage(pos, ltp);
+        if (pos != null) {
+            if (pos.status == Status.PENDING_ENTRY) checkWaitingEntry(pos, ltp);
+            manage(pos, ltp);
+        }
 
         if (st.signalCandle != null) {
             if (st.traced) {
@@ -686,7 +694,7 @@ public class MomentumEngine implements TickListener {
                         st.sym.tradingSymbol(), s, w.lastReference(), ltp,
                         fmt2(Math.abs(ltp - w.lastReference()) / w.lastReference() * 100), props.getWindowSeconds(),
                         fmt2(w.min()), fmt2(w.max()), w.size());
-                onSignal(st.sym, s == PriceWindow.Signal.UP, ltp, w.lastReference(), atMillis);
+                onSignal(st.sym, s == PriceWindow.Signal.UP, ltp, w.lastReference(), atMillis, 0);
             }
         } else if (props.getNearMissFraction() > 0 && w.size() > 1
                 && atMillis - st.lastNearMissAt >= props.getWindowSeconds() * 1000L) {
@@ -752,7 +760,11 @@ public class MomentumEngine implements TickListener {
 
     // ------------------------------------------------------------------ entries
 
-    private void onSignal(MomentumSymbol sym, boolean up, double ltp, double reference, long atMillis) {
+    /**
+     * @param breakout if above 0, wait for the price to reach this level (above it to buy, below it
+     *                 to sell) before entering, for up to breakoutWaitSeconds
+     */
+    private void onSignal(MomentumSymbol sym, boolean up, double ltp, double reference, long atMillis, double breakout) {
         String skip = entryBlocker(sym, up, ltp);
         if (skip == null && props.isExcludeListingDay() && Boolean.FALSE.equals(listedBeforeToday(sym.token()))) {
             skip = "listed today";   // not checked in the background yet, so checked now
@@ -762,7 +774,13 @@ public class MomentumEngine implements TickListener {
             journal.signal(sym, up, ltp, reference, "skipped: " + skip);
             return;
         }
-        int qty = (int) Math.floor(props.getCapitalPerTrade() / ltp);
+        boolean waitForBreakout = breakout > 0 && (up ? ltp < breakout : ltp > breakout);
+        int qty = (int) Math.floor(props.getCapitalPerTrade() / (waitForBreakout ? Math.max(ltp, breakout) : ltp));
+        if (qty < 1) {
+            logger.info("Momentum {} signal skipped: price above capital per trade", sym.tradingSymbol());
+            journal.signal(sym, up, ltp, reference, "skipped: price above capital per trade");
+            return;
+        }
         MomentumPosition pos;
         synchronized (this) {
             // re-check the shared limits under the lock and reserve a slot
@@ -790,6 +808,28 @@ public class MomentumEngine implements TickListener {
                 sym.tradingSymbol(), qty, String.format("%.2f", StopMath.profitPct(up, reference, ltp)),
                 reference, ltp, props.isLive() ? "live" : "paper");
 
+        if (waitForBreakout) {
+            long now = clock.getAsLong();
+            long until = Math.min(now + props.getBreakoutWaitSeconds() * 1000L, todayAt(now, props.getEntryEnd()));
+            synchronized (pos) {
+                pos.entryTrigger = breakout;
+                pos.entryWaitUntilMillis = until;
+            }
+            journal.event(pos, "waiting for " + breakout);
+            logger.info("Momentum {}: waiting to {} {} x{} once the price goes {} {} (the signal candle's {}), until {}; price now {} ({})",
+                    pos.id, up ? "BUY" : "SELL", sym.tradingSymbol(), qty, up ? "above" : "below", breakout,
+                    up ? "high" : "low", timeIst(until), ltp, props.isLive() ? "live" : "paper");
+            scheduler.schedule(() -> expireWaitingEntry(pos), Math.max(0, until - now), TimeUnit.MILLISECONDS);
+            if (props.isLive()) {
+                dispatcher.submit(OrderDispatcher.Priority.ENTRY, "breakout entry " + pos.id, props.getMaxEntryQueueMillis(),
+                        () -> placeBreakoutEntry(pos), () -> closeUnfilled(pos, "entry dropped: order queue too slow"));
+            }
+            return;
+        }
+        if (breakout > 0) {
+            logger.info("Momentum {}: price {} is already {} the signal candle's {} {}, entering now", pos.id, ltp,
+                    up ? "above" : "below", up ? "high" : "low", breakout);
+        }
         if (!props.isLive()) {
             logger.info("Momentum {} PAPER: would place {} LIMIT {} x{} near {}; filling at {}", pos.id,
                     up ? "BUY" : "SELL", sym.tradingSymbol(), qty, ltp, ltp);
@@ -819,7 +859,11 @@ public class MomentumEngine implements TickListener {
 
     private void placeEntry(MomentumPosition pos) {
         MomentumSymbol s = pos.symbol;
-        double price = StopMath.marketableLimit(pos.isLong, pos.signalPrice, props.getEntrySlippagePct(),
+        double near;
+        synchronized (pos) {
+            near = pos.lastPrice > 0 ? pos.lastPrice : pos.signalPrice;
+        }
+        double price = StopMath.marketableLimit(pos.isLong, near, props.getEntrySlippagePct(),
                 s.tickSize(), s.lowerCircuit(), s.upperCircuit());
         String orderId;
         try {
@@ -856,6 +900,100 @@ public class MomentumEngine implements TickListener {
         });
     }
 
+    /** Live breakout entry: an SL order that triggers at the signal candle's high (low for a sell). */
+    private void placeBreakoutEntry(MomentumPosition pos) {
+        MomentumSymbol s = pos.symbol;
+        double trigger, last;
+        synchronized (pos) {
+            if (pos.status != Status.PENDING_ENTRY) return;
+            trigger = pos.entryTrigger;
+            last = pos.lastPrice;
+        }
+        if (pos.isLong ? last >= trigger : last <= trigger) {
+            placeEntry(pos);   // the price got there while the order waited in the queue
+            return;
+        }
+        double limit = StopMath.marketableLimit(pos.isLong, trigger, props.getEntrySlippagePct(),
+                s.tickSize(), s.lowerCircuit(), s.upperCircuit());
+        String orderId;
+        try {
+            orderId = broker.placeStopLimit(s.tradingSymbol(), pos.isLong, pos.requestedQty, trigger, limit);
+        } catch (Exception e) {
+            synchronized (pos) {
+                last = pos.lastPrice;
+            }
+            if (pos.isLong ? last >= trigger : last <= trigger) {
+                // Kite refuses an SL buy whose trigger is already below the price
+                logger.info("Momentum {}: breakout order refused as the price is already past {} ({}); entering now", pos.id,
+                        trigger, e.getMessage());
+                placeEntry(pos);
+                return;
+            }
+            blockedForDay.add(s.token());
+            closeUnfilled(pos, "entry rejected: " + e.getMessage());
+            return;
+        }
+        synchronized (pos) {
+            pos.entryOrderId = orderId;
+            pos.entryPlacedAtMillis = clock.getAsLong();
+        }
+        byOrderId.put(orderId, pos);
+        journal.event(pos, "breakout entry order " + orderId + " trigger " + trigger + " limit " + limit);
+        logger.info("Momentum {}: breakout entry order {} placed, {} {} x{} trigger {} limit {}", pos.id, orderId,
+                pos.isLong ? "BUY" : "SELL", s.tradingSymbol(), pos.requestedQty, trigger, limit);
+        replayOrphan(orderId);
+    }
+
+    /** Paper breakout entry: fill once a tick reaches the level, or give up when the wait is over. */
+    private void checkWaitingEntry(MomentumPosition pos, double ltp) {
+        if (pos.live) return;
+        boolean fill = false, expired = false;
+        synchronized (pos) {
+            if (pos.status != Status.PENDING_ENTRY || pos.entryTrigger <= 0) return;
+            pos.lastPrice = ltp;
+            if (pos.isLong ? ltp >= pos.entryTrigger : ltp <= pos.entryTrigger) fill = true;
+            else if (clock.getAsLong() >= pos.entryWaitUntilMillis) expired = true;
+        }
+        if (fill) {
+            if (paused || squaredOff) {
+                closeUnfilled(pos, paused ? "paused: " + pauseReason : "after square-off");
+                return;
+            }
+            logger.info("Momentum {} PAPER: {} went {} {}; would trigger the SL {} entry, filling at {}", pos.id,
+                    pos.symbol.tradingSymbol(), pos.isLong ? "above" : "below", pos.entryTrigger,
+                    pos.isLong ? "BUY" : "SELL", ltp);
+            onEntryFilled(pos, pos.requestedQty, ltp);
+        } else if (expired) {
+            expireWaitingEntry(pos);
+        }
+    }
+
+    private String notTriggeredReason(MomentumPosition pos) {
+        return "price did not go " + (pos.isLong ? "above " : "below ") + pos.entryTrigger + " by "
+                + timeIst(pos.entryWaitUntilMillis);
+    }
+
+    /** The breakout wait is over: drop a paper entry, or cancel the live SL entry order. */
+    private void expireWaitingEntry(MomentumPosition pos) {
+        boolean liveOrder;
+        synchronized (pos) {
+            if (pos.status != Status.PENDING_ENTRY || pos.entryTrigger <= 0) return;
+            liveOrder = pos.live;
+        }
+        if (liveOrder) cancelEntryIfUnfilled(pos);
+        else closeUnfilled(pos, notTriggeredReason(pos));
+    }
+
+    /** Drop an entry that has not filled yet: paper ones at once, live ones by cancelling the order. */
+    private void cancelPendingEntry(MomentumPosition pos, String reason) {
+        if (pos.live) cancelEntryIfUnfilled(pos);
+        else closeUnfilled(pos, reason);
+    }
+
+    private static long todayAt(long nowMillis, LocalTime time) {
+        return Instant.ofEpochMilli(nowMillis).atZone(IST).toLocalDate().atTime(time).atZone(IST).toInstant().toEpochMilli();
+    }
+
     private void onEntryFilled(MomentumPosition pos, int qty, double avgPrice) {
         synchronized (pos) {
             if (pos.status != Status.PENDING_ENTRY) return;
@@ -878,7 +1016,7 @@ public class MomentumEngine implements TickListener {
 
     private void closeUnfilled(MomentumPosition pos, String reason) {
         synchronized (pos) {
-            if (pos.status == Status.CLOSED) return;
+            if (pos.status != Status.PENDING_ENTRY) return;
             pos.status = Status.CLOSED;
             pos.exitReason = reason;
             pos.closedAtMillis = clock.getAsLong();
@@ -1011,11 +1149,17 @@ public class MomentumEngine implements TickListener {
 
     /** Close a trade now: square-off, kill switch, manual request or a stop the broker refused. */
     public void exit(MomentumPosition pos, String reason) {
+        boolean pending;
         synchronized (pos) {
-            if (pos.status == Status.PENDING_ENTRY) {
-                // cancelEntryIfUnfilled settles it; nothing is held yet
-                pos.exitReason = reason;
-            }
+            pending = pos.status == Status.PENDING_ENTRY;
+            if (pending) pos.exitReason = reason;   // nothing is held yet
+            else if (pos.status != Status.OPEN) return;
+        }
+        if (pending) {
+            cancelPendingEntry(pos, reason);
+            return;
+        }
+        synchronized (pos) {
             if (pos.status != Status.OPEN) return;
             pos.status = Status.EXITING;
             pos.exitReason = reason;
@@ -1198,7 +1342,21 @@ public class MomentumEngine implements TickListener {
                 case "COMPLETE" -> onEntryFilled(pos, filled, avg);
                 case "CANCELLED" -> {
                     if (filled > 0) onEntryFilled(pos, filled, avg);
+                    else if (pos.exitReason != null) closeUnfilled(pos, pos.exitReason);
+                    else if (pos.entryTrigger > 0 && !pos.entryTriggered) closeUnfilled(pos, notTriggeredReason(pos));
                     else closeUnfilled(pos, "entry not filled in " + props.getEntryTimeoutSeconds() + "s");
+                }
+                case "OPEN" -> {
+                    // a breakout SL entry has triggered and now rests as a limit: give it the usual entry timeout
+                    boolean justTriggered;
+                    synchronized (pos) {
+                        justTriggered = pos.entryTrigger > 0 && !pos.entryTriggered && pos.status == Status.PENDING_ENTRY;
+                        if (justTriggered) pos.entryTriggered = true;
+                    }
+                    if (justTriggered) {
+                        logger.info("Momentum {}: breakout entry {} triggered", pos.id, o.orderId);
+                        scheduler.schedule(() -> cancelEntryIfUnfilled(pos), props.getEntryTimeoutSeconds(), TimeUnit.SECONDS);
+                    }
                 }
                 case "REJECTED" -> {
                     blockedForDay.add(pos.symbol.token());
@@ -1419,8 +1577,7 @@ public class MomentumEngine implements TickListener {
 
     public void exitAll(String reason) {
         for (MomentumPosition p : new ArrayList<>(openByToken.values())) {
-            if (p.status == Status.PENDING_ENTRY) cancelEntryIfUnfilled(p);
-            else exit(p, reason);
+            exit(p, reason);   // a pending entry is cancelled
         }
     }
 
@@ -1438,6 +1595,9 @@ public class MomentumEngine implements TickListener {
         paused = true;
         pauseReason = reason;
         logger.warn("Momentum entries paused: {}", reason);
+        for (MomentumPosition p : new ArrayList<>(openByToken.values())) {
+            if (p.status == Status.PENDING_ENTRY && p.entryTrigger > 0) cancelPendingEntry(p, "paused: " + reason);
+        }
     }
 
     /** Switch new momentum trades between paper and real orders. Trades already open keep their mode. */
