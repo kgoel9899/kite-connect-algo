@@ -1,4 +1,4 @@
-// Momentum trades table: reads /api/momentum/status and /api/momentum/positions every 5 seconds.
+// Momentum buy and sell trade tables: read /api/momentum/status and /api/momentum/positions every 5 seconds.
 
 function momentumCell(text, className) {
   const td = document.createElement('td');
@@ -22,10 +22,52 @@ function momentumNum(x) {
   return (x === null || x === undefined || x === 0) ? '' : Number(x).toFixed(2);
 }
 
+// Fills one side's table (buy or sell) and its summary: trade count, wins and losses, PnL.
+function fillMomentumTable(tableId, summaryId, positions, label) {
+  const tbody = document.querySelector(`#${tableId} tbody`);
+  const summary = document.getElementById(summaryId);
+  if (!tbody) return;
+  let pnl = 0, open = 0, wins = 0, losses = 0;
+  positions.forEach(p => {
+    pnl += p.pnl || 0;
+    if (p.status === 'CLOSED') {
+      if ((p.pnl || 0) > 0) wins++;
+      else if ((p.pnl || 0) < 0) losses++;
+    } else {
+      open++;
+    }
+  });
+  if (summary) {
+    summary.textContent = `· ${positions.length} trades, ${open} open, ${wins} won, ${losses} lost · PnL ${pnl.toFixed(2)}`;
+    summary.className = momentumPnlClass(pnl).replace('pnl-cell ', '');
+  }
+  tbody.replaceChildren();
+  positions.forEach(p => {
+    const tr = document.createElement('tr');
+    const closed = p.status === 'CLOSED';
+    tr.appendChild(momentumCell(momentumTime(p.openedAtMillis)));
+    tr.appendChild(momentumCell(p.symbol));
+    tr.appendChild(momentumCell(p.qty));
+    tr.appendChild(momentumCell(momentumNum(p.entryPrice)));
+    tr.appendChild(momentumCell(p.stopTrigger ? `${momentumNum(p.stopTrigger)} (${p.stopPct}%)` : ''));
+    tr.appendChild(momentumCell(momentumNum(closed ? p.exitPrice : p.lastPrice)));
+    tr.appendChild(momentumCell((closed && p.exitReason ? `CLOSED: ${p.exitReason}` : p.status)
+        + (p.afterLossLimit ? ' · after loss limit' : '')));
+    tr.appendChild(momentumCell(Number(p.pnl || 0).toFixed(2), momentumPnlClass(p.pnl || 0)));
+    tbody.appendChild(tr);
+  });
+  if (positions.length === 0) {
+    const tr = document.createElement('tr');
+    const td = momentumCell(`No ${label} trades yet today`);
+    td.colSpan = 8;
+    tr.appendChild(td);
+    tbody.appendChild(tr);
+  }
+}
+
 async function loadMomentumTrades() {
   const summary = document.getElementById('momentumSummary');
-  const tbody = document.querySelector('#momentumLog tbody');
-  if (!summary || !tbody) return;
+  if (!summary) return;
   try {
     const [statusRes, posRes] = await Promise.all([fetch('/api/momentum/status'), fetch('/api/momentum/positions')]);
     const status = await statusRes.json();
@@ -45,29 +87,9 @@ async function loadMomentumTrades() {
         + (status.squaredOff ? ' · squared off for the day' : '');
 
     positions.sort((a, b) => (b.openedAtMillis || 0) - (a.openedAtMillis || 0));
-    tbody.replaceChildren();
-    positions.forEach(p => {
-      const tr = document.createElement('tr');
-      const closed = p.status === 'CLOSED';
-      tr.appendChild(momentumCell(momentumTime(p.openedAtMillis)));
-      tr.appendChild(momentumCell(p.symbol));
-      tr.appendChild(momentumCell(p.side));
-      tr.appendChild(momentumCell(p.qty));
-      tr.appendChild(momentumCell(momentumNum(p.entryPrice)));
-      tr.appendChild(momentumCell(p.stopTrigger ? `${momentumNum(p.stopTrigger)} (${p.stopPct}%)` : ''));
-      tr.appendChild(momentumCell(momentumNum(closed ? p.exitPrice : p.lastPrice)));
-      tr.appendChild(momentumCell((closed && p.exitReason ? `CLOSED: ${p.exitReason}` : p.status)
-          + (p.afterLossLimit ? ' · after loss limit' : '')));
-      tr.appendChild(momentumCell(Number(p.pnl || 0).toFixed(2), momentumPnlClass(p.pnl || 0)));
-      tbody.appendChild(tr);
-    });
-    if (positions.length === 0) {
-      const tr = document.createElement('tr');
-      const td = momentumCell('No momentum trades yet today');
-      td.colSpan = 9;
-      tr.appendChild(td);
-      tbody.appendChild(tr);
-    }
+    const isSell = p => String(p.side).toUpperCase().startsWith('S');
+    fillMomentumTable('momentumBuyLog', 'momentumBuySummary', positions.filter(p => !isSell(p)), 'buy');
+    fillMomentumTable('momentumSellLog', 'momentumSellSummary', positions.filter(isSell), 'sell');
   } catch (err) {
     summary.textContent = 'Could not load momentum trades: ' + err;
   }

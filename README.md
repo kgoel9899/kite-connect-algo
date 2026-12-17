@@ -52,7 +52,8 @@ Package `momentum`. At 09:55 it picks the NSE stocks whose previous close is bet
 volume times average price), and watches only those for the rest of the day. ETFs and liquid
 or gilt funds are left out (`momentum.exclude-funds`), and so is any stock whose best buy and
 best sell price are more than 0.25% apart at 09:55 (`momentum.max-spread-pct`). The app's page
-shows momentum's trades in a Momentum Trades table under Trade History. A stock that sends no tick
+shows momentum's trades under Trade History, in a Buy trades table and a Sell trades table, each with its
+count of trades, wins, losses and P&L, so the two sides can be judged apart. A stock that sends no tick
 for a minute is treated as illiquid: any trade open in it is closed and it is dropped for the
 day (`momentum.drop-silent-stocks`). A stock that listed today, such as a new IPO, is left out
 too: after 09:55 each picked stock's daily history is checked a few a second, and a stock with no
@@ -146,7 +147,7 @@ uploads the `logs/` folder to S3 at shutdown. Search the file for these prefixes
 | `waited ... ms in the ring` | A shard fell behind by more than `queue-lag-warn-millis`. |
 | `Momentum SIGNAL` | A 15-second candle that closed 0.8% or more from its open: its start time, open, close, high, low, tick count and the price now. |
 | `waiting to BUY/SELL` | A signal whose entry waits for the price to pass the candle's high or low, and until when. `price did not go above ... by` is one that gave up. |
-| `losses reached the daily loss limit` / `day summary` | When paper losses reached `max-daily-loss` (real trading would stop there), and at square-off the P&L up to that point and after it. |
+| `losses reached the daily loss limit` / `day summary` | When paper losses reached `max-daily-loss` (real trading would stop there), and at square-off the P&L up to that point and after it, then the buy and sell trades apart. |
 | `done for the day` | A stock unsubscribed because its trade closed or its entry was dropped, and how many are still watched. |
 | `near miss` (DEBUG) | A candle whose open-to-close move reached `near-miss-fraction` of the threshold but did not signal, for tuning. |
 | `listed today` / `listing check` | A stock dropped because it has no daily candle before today, and the summary of the background check. |

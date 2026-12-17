@@ -272,6 +272,8 @@ class MomentumBreakoutEntryTest {
         assertEquals(Math.round(abc.pnl() * 100) / 100.0, (double) st.get("pnlBeforeLossLimit"), 1e-9);
         assertEquals(Math.round(xyz.pnl() * 100) / 100.0, (double) st.get("pnlAfterLossLimit"), 1e-9);
         assertEquals(1, st.get("tradesAfterLossLimit"));
+        assertTrue(engine.sideSummary(true).startsWith("BUY 2 trades, 1 won, 1 lost"), engine.sideSummary(true));
+        assertEquals("SELL 0 trades, 0 won, 0 lost, P&L 0.00", engine.sideSummary(false));
         await(() -> fileWith("momentum-trades-after-loss-limit-", "XYZ"));
         await(() -> fileWith("momentum-trades-2", "ABC"));
         assertFalse(fileWith("momentum-trades-2", "XYZ"));

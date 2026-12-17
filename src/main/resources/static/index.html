@@ -131,13 +131,31 @@
             <span class="close-all-icon" onclick="closeAllMomentumTrades()" title="Close All Momentum Trades">❌</span>
         </h2>
         <div id="momentumSummary">Loading...</div>
+        <h3>Buy trades <span id="momentumBuySummary"></span></h3>
         <div>
-            <table id="momentumLog">
+            <table id="momentumBuyLog">
                 <thead>
                 <tr>
                     <th>Time</th>
                     <th>Stock</th>
-                    <th>Side</th>
+                    <th>Qty</th>
+                    <th>Entry</th>
+                    <th>Stop</th>
+                    <th>Last / Exit</th>
+                    <th>Status</th>
+                    <th>PnL</th>
+                </tr>
+                </thead>
+                <tbody></tbody>
+            </table>
+        </div>
+        <h3>Sell trades <span id="momentumSellSummary"></span></h3>
+        <div>
+            <table id="momentumSellLog">
+                <thead>
+                <tr>
+                    <th>Time</th>
+                    <th>Stock</th>
                     <th>Qty</th>
                     <th>Entry</th>
                     <th>Stop</th>

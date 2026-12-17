@@ -1790,7 +1790,23 @@ public class MomentumEngine implements TickListener {
                         String.format("%.2f", pnlBeforeLossLimit), tradesAfterLossLimit,
                         String.format("%.2f", pnlAfterLossLimit), String.format("%.2f", realisedPnl));
             }
+            logger.info("Momentum day summary by side: {}; {}", sideSummary(true), sideSummary(false));
         }
+    }
+
+    /** Closed buy (long) or sell (short) trades of the day: count, wins, losses and P&L. */
+    String sideSummary(boolean longs) {
+        int n = 0, wins = 0, losses = 0;
+        double pnl = 0;
+        for (MomentumPosition p : positions) {
+            if (p.isLong != longs || p.status != MomentumPosition.Status.CLOSED || p.entryPrice <= 0) continue;
+            double x = p.pnl();
+            n++;
+            pnl += x;
+            if (x > 0) wins++;
+            else if (x < 0) losses++;
+        }
+        return String.format("%s %d trades, %d won, %d lost, P&L %.2f", longs ? "BUY" : "SELL", n, wins, losses, pnl);
     }
 
     /** True once paper losses reached the daily loss limit while a new trade would be paper. */
