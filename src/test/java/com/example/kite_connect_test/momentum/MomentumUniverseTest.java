@@ -64,15 +64,15 @@ class MomentumUniverseTest {
         when(kite.getInstruments("NSE")).thenReturn(List.of(
                 eq(1, "ACME"), eq(2, "THIN"), eq(3, "CHEAP"), eq(4, "EDGE"), eq(5, "WIDE"), eq(6, "LOCKED")));
         Map<String, Quote> quotes = new HashMap<>();
-        quotes.put("NSE:ACME", quote(500, 20_000, 505));    // about 1 crore traded
-        quotes.put("NSE:THIN", quote(500, 1_900, 505));       // about 9.6 lakh traded
+        quotes.put("NSE:ACME", quote(500, 200_000, 505));   // about 10 crore traded
+        quotes.put("NSE:THIN", quote(500, 19_000, 505));      // about 96 lakh traded
         quotes.put("NSE:CHEAP", quote(50, 10_000_000, 51));   // liquid but below the 200 price band
-        quotes.put("NSE:EDGE", quote(1000, 1_000, 1000));    // exactly 10 lakh traded
-        Quote wide = quote(500, 20_000, 505);                  // liquid, but 504 bid / 506 ask is a 0.4% gap
+        quotes.put("NSE:EDGE", quote(1000, 10_000, 1000));   // exactly 1 crore traded
+        Quote wide = quote(500, 200_000, 505);                  // liquid, but 504 bid / 506 ask is a 0.4% gap
         wide.depth.buy = List.of(depth(504));
         wide.depth.sell = List.of(depth(506));
         quotes.put("NSE:WIDE", wide);
-        Quote locked = quote(500, 20_000, 505);                // at its circuit: nobody selling
+        Quote locked = quote(500, 200_000, 505);                // at its circuit: nobody selling
         locked.depth.sell = List.of();
         quotes.put("NSE:LOCKED", locked);
         when(kite.getQuote(any(String[].class))).thenReturn(quotes);
@@ -105,10 +105,10 @@ class MomentumUniverseTest {
         p.setLogDir(tmp.toString());
         MomentumEngine engine = new MomentumEngine(p, null, null, new MomentumEngineTest.FakeBroker(), new MomentumJournal(p), () -> 0L);
         try {
-            assertEquals(1_000_000, engine.scaledMinTradedValue(java.time.LocalTime.of(9, 55)), 1e-6);
-            assertEquals(1_000_000, engine.scaledMinTradedValue(java.time.LocalTime.of(9, 20)), 1e-6);
-            assertEquals(2_000_000, engine.scaledMinTradedValue(java.time.LocalTime.of(10, 35)), 1e-6); // 80 of 40 minutes
-            assertEquals(9_000_000, engine.scaledMinTradedValue(java.time.LocalTime.of(15, 15)), 1e-6); // 360 of 40 minutes
+            assertEquals(10_000_000, engine.scaledMinTradedValue(java.time.LocalTime.of(9, 55)), 1e-6);
+            assertEquals(10_000_000, engine.scaledMinTradedValue(java.time.LocalTime.of(9, 20)), 1e-6);
+            assertEquals(20_000_000, engine.scaledMinTradedValue(java.time.LocalTime.of(10, 35)), 1e-6); // 80 of 40 minutes
+            assertEquals(90_000_000, engine.scaledMinTradedValue(java.time.LocalTime.of(15, 15)), 1e-6); // 360 of 40 minutes
         } finally {
             engine.stopAll();
         }
