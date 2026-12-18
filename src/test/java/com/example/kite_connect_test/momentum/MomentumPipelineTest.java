@@ -20,6 +20,7 @@ class MomentumPipelineTest {
     @Test
     void everyTickOfAThousandStocksIsHandled() throws Exception {
         MomentumProperties p = new MomentumProperties();
+        p.setVolumeMultiple(0);   // these tests feed no volume; MomentumCandleSignalTest covers the volume check
         p.setLogDir(tmp.toString());
         p.setShards(4);
         p.setRingBufferSize(1024);   // small on purpose, so the producer has to wait for the shards

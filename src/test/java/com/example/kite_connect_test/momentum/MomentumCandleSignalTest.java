@@ -36,6 +36,7 @@ class MomentumCandleSignalTest {
 
     private MomentumEngine engine(KiteConnect kite, TickerManager ticker) {
         MomentumProperties p = new MomentumProperties();
+        p.setVolumeMultiple(0);   // these tests feed no volume; MomentumCandleSignalTest covers the volume check
         p.setLogDir(tmp.toString());
         p.setHistoryCallGapMillis(0);
         p.setEntryOnBreakout(false);   // these tests are about the signal; MomentumBreakoutEntryTest covers the wait above the high
@@ -114,6 +115,80 @@ class MomentumCandleSignalTest {
         tick(1000, -15_000);     // 09:59:45
         tick(1010, -1_000);      // +1% by 09:59:59
         closeAt(0);              // checked at 10:00:01
+        assertTrue(engine.positions().isEmpty());
+    }
+
+    /** An engine with the volume check on: candle volume at least 3x the average of the 15 candles before it. */
+    private void volumeEngine() {
+        engine(null, null);
+        engine.stopAll();
+        MomentumProperties p = new MomentumProperties();
+        p.setLogDir(tmp.toString());
+        p.setHistoryCallGapMillis(0);
+        p.setEntryOnBreakout(false);
+        engine = new MomentumEngine(p, null, null, new MomentumEngineTest.FakeBroker(), new MomentumJournal(p), clock::get);
+        engine.startOrdersOnlyForTest();
+        engine.addToUniverse(ABC);
+    }
+
+    private long volumeToday;
+
+    /** A tick that adds {@code traded} shares to today's volume. */
+    private void tickVol(double price, long ms, long traded) {
+        volumeToday += traded;
+        clock.set(TEN_AM + ms);
+        engine.onTickForTest(ABC.token(), price, TEN_AM + ms, TEN_AM + ms, volumeToday);
+    }
+
+    /** 15 quiet candles from 09:56:00 to 09:59:45, each trading {@code perCandle} shares. */
+    private void quietHistory(long perCandle) {
+        volumeToday = 1_000_000;
+        tickVol(1000, -16 * 15_000, 0);   // 09:56:00 sets the starting volume
+        for (int i = 15; i >= 1; i--) tickVol(1000, -i * 15_000 + 1_000, perCandle);
+    }
+
+    @Test
+    void signalNeedsThreeTimesTheAverageVolumeOfTheLast15Candles() {
+        volumeEngine();
+        quietHistory(1_000);
+        tickVol(1000, 0, 1_000);          // closes 09:59:45 and opens the 10:00:00 candle
+        tickVol(1009, 10_000, 1_900);     // the 10:00:00 candle trades 2,900: under 3x 1,000
+        closeAt(15_000);
+        assertTrue(engine.positions().isEmpty());
+    }
+
+    @Test
+    void signalWithEnoughVolumeEnters() {
+        volumeEngine();
+        quietHistory(1_000);
+        tickVol(1000, 0, 1_000);
+        tickVol(1009, 10_000, 2_500);     // 3,500 traded: over 3x
+        closeAt(15_000);
+        assertEquals(1, engine.positions().size());
+    }
+
+    @Test
+    void quietPeriodsCountAsZeroVolume() {
+        volumeEngine();
+        volumeToday = 1_000_000;
+        tickVol(1000, -16 * 15_000, 0);   // watched from 09:56:00, but only 3 of the 15 periods trade
+        tickVol(1000, -15 * 15_000 + 1_000, 1_000);
+        tickVol(1000, -10 * 15_000 + 1_000, 1_000);
+        tickVol(1000, -5 * 15_000 + 1_000, 1_000);   // average is 3,000 / 15 = 200
+        tickVol(1000, 0, 100);
+        tickVol(1009, 10_000, 600);       // 700 traded: 3.5x
+        closeAt(15_000);
+        assertEquals(1, engine.positions().size());
+    }
+
+    @Test
+    void stockWatchedForUnder15CandlesDoesNotSignal() {
+        volumeEngine();
+        volumeToday = 1_000_000;
+        tickVol(1000, -5 * 15_000, 0);    // first seen at 09:58:45
+        tickVol(1000, 0, 100);
+        tickVol(1009, 10_000, 50_000);
+        closeAt(15_000);
         assertTrue(engine.positions().isEmpty());
     }
 

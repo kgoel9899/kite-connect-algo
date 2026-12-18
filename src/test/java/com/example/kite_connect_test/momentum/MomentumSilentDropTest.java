@@ -30,6 +30,7 @@ class MomentumSilentDropTest {
         TickerManager ticker = mock(TickerManager.class);
         when(ticker.isConnected()).thenReturn(true);
         MomentumProperties p = new MomentumProperties();
+        p.setVolumeMultiple(0);   // these tests feed no volume; MomentumCandleSignalTest covers the volume check
         p.setLogDir(tmp.toString());
         p.setSignalOnCandleClose(false);
         MomentumEngine engine = new MomentumEngine(p, ticker, null, new MomentumEngineTest.FakeBroker(),
@@ -61,6 +62,7 @@ class MomentumSilentDropTest {
         TickerManager ticker = mock(TickerManager.class);
         when(ticker.isConnected()).thenReturn(false);
         MomentumProperties p = new MomentumProperties();
+        p.setVolumeMultiple(0);   // these tests feed no volume; MomentumCandleSignalTest covers the volume check
         p.setLogDir(tmp.toString());
         p.setSignalOnCandleClose(false);
         MomentumEngine engine = new MomentumEngine(p, ticker, null, new MomentumEngineTest.FakeBroker(),

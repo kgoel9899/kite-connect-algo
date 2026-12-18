@@ -538,6 +538,8 @@ public class MomentumEngine implements TickListener {
         final CandleBuilder candle;
         /** The candle the signal is read from (windowSeconds long), when signalOnCandleClose is on. */
         final CandleBuilder signalCandle;
+        /** Volumes of the last signal candles, for the volume check; null when it is off. */
+        final VolumeHistory volumes;
         final boolean traced;
         long lastExchangeAt;
         long lastArrivalAt;
@@ -551,6 +553,8 @@ public class MomentumEngine implements TickListener {
             this.window = new PriceWindow(props.getWindowSeconds() * 1000L, props.getMovePct());
             this.candle = props.getCandleSeconds() > 0 ? new CandleBuilder(props.getCandleSeconds() * 1000L) : null;
             this.signalCandle = props.isSignalOnCandleClose() ? new CandleBuilder(props.getWindowSeconds() * 1000L) : null;
+            this.volumes = signalCandle != null && volumeCheckOn()
+                    ? new VolumeHistory(props.getWindowSeconds() * 1000L, props.getVolumeLookbackCandles()) : null;
             this.traced = isTraced(sym);
         }
     }
@@ -654,6 +658,11 @@ public class MomentumEngine implements TickListener {
      * High and low are not used, and a candle that started before the entry start time is ignored.
      */
     private void onSignalCandle(SymbolState st, CandleBuilder.Candle c, double ltp, long atMillis) {
+        double avgVolume = -1;
+        if (st.volumes != null) {
+            avgVolume = st.volumes.averageBefore(c.startMillis());
+            st.volumes.add(c.startMillis(), c.volume());
+        }
         if (c.open() <= 0 || ltp <= 0) return;
         double movePct = (c.close() - c.open()) / c.open() * 100;
         double size = Math.abs(movePct);
@@ -675,9 +684,19 @@ public class MomentumEngine implements TickListener {
                 return;
             }
             stats.signals.increment();
-            logger.info("Momentum SIGNAL {} {}: {}s candle from {} opened {} and closed {} ({}%), high {} low {}, {} ticks; price now {}",
+            if (st.volumes != null) {
+                String low = volumeTooLow(c.volume(), avgVolume);
+                if (low != null) {
+                    logger.info("Momentum {} {} signal skipped: {} ({}s candle from {}, {}%)", st.sym.tradingSymbol(),
+                            up ? "UP" : "DOWN", low, props.getWindowSeconds(), timeIst(c.startMillis()), fmt2(movePct));
+                    journalSignal(st.sym, up, ltp, c.open(), "skipped: " + low);
+                    return;
+                }
+            }
+            logger.info("Momentum SIGNAL {} {}: {}s candle from {} opened {} and closed {} ({}%), high {} low {}, {} ticks, volume {}{}; price now {}",
                     st.sym.tradingSymbol(), up ? "UP" : "DOWN", props.getWindowSeconds(), timeIst(c.startMillis()),
-                    c.open(), c.close(), fmt2(movePct), c.high(), c.low(), c.ticks(), ltp);
+                    c.open(), c.close(), fmt2(movePct), c.high(), c.low(), c.ticks(), c.volume(),
+                    avgVolume > 0 ? " (" + fmt2(c.volume() / avgVolume) + "x the average)" : "", ltp);
             double breakout = props.isEntryOnBreakout() ? (up ? c.high() : c.low()) : 0;
             onSignal(st.sym, up, ltp, c.open(), atMillis, breakout);
         } else if (props.getNearMissFraction() > 0 && size >= props.getMovePct() * props.getNearMissFraction()) {
@@ -685,6 +704,25 @@ public class MomentumEngine implements TickListener {
             logger.debug("Momentum near miss {}: {}s candle from {} moved {}% open to close (needs {}%)", st.sym.tradingSymbol(),
                     props.getWindowSeconds(), timeIst(c.startMillis()), fmt2(movePct), props.getMovePct());
         }
+    }
+
+    /** The volume check needs candle volume, which only Kite's full tick mode carries. */
+    private boolean volumeCheckOn() {
+        return props.getVolumeMultiple() > 0 && props.getVolumeLookbackCandles() > 0
+                && "full".equalsIgnoreCase(props.getTickMode());
+    }
+
+    /**
+     * Null if the signal candle's volume is at least volumeMultiple times the average of the
+     * volumeLookbackCandles periods before it; otherwise why not.
+     */
+    String volumeTooLow(long volume, double avgVolume) {
+        int n = props.getVolumeLookbackCandles();
+        if (avgVolume < 0) return "volume history under " + n + " candles";
+        if (volume >= props.getVolumeMultiple() * avgVolume && volume > 0) return null;
+        String times = avgVolume > 0 ? fmt2(volume / avgVolume) + "x" : "0";
+        return "volume " + volume + " is " + times + " the last " + n + " candles' average of "
+                + fmt2(avgVolume) + ", needs " + fmt2(props.getVolumeMultiple()) + "x";
     }
 
     private void onTick(Map<Long, SymbolState> states, long token, double ltp, long atMillis,

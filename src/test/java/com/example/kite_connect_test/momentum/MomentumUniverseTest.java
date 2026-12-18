@@ -78,6 +78,7 @@ class MomentumUniverseTest {
         when(kite.getQuote(any(String[].class))).thenReturn(quotes);
 
         MomentumProperties p = new MomentumProperties();
+        p.setVolumeMultiple(0);   // these tests feed no volume; MomentumCandleSignalTest covers the volume check
         p.setLogDir(tmp.toString());
         p.setExcludeListingDay(false);   // the history check has its own test
         long at955 = ZonedDateTime.of(2026, 12, 16, 9, 55, 0, 0, ZoneId.of("Asia/Kolkata")).toInstant().toEpochMilli();
@@ -102,6 +103,7 @@ class MomentumUniverseTest {
     @Test
     void barGrowsWhenStocksArePickedLate() {
         MomentumProperties p = new MomentumProperties();
+        p.setVolumeMultiple(0);   // these tests feed no volume; MomentumCandleSignalTest covers the volume check
         p.setLogDir(tmp.toString());
         MomentumEngine engine = new MomentumEngine(p, null, null, new MomentumEngineTest.FakeBroker(), new MomentumJournal(p), () -> 0L);
         try {

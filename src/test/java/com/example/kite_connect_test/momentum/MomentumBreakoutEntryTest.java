@@ -42,6 +42,7 @@ class MomentumBreakoutEntryTest {
 
     private MomentumEngine engine(boolean live, TickerManager ticker) {
         MomentumProperties p = new MomentumProperties();
+        p.setVolumeMultiple(0);   // these tests feed no volume; MomentumCandleSignalTest covers the volume check
         p.setLogDir(tmp.toString());
         p.setLive(live);
         p.setExcludeListingDay(false);

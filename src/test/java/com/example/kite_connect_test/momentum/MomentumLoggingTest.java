@@ -27,6 +27,7 @@ class MomentumLoggingTest {
 
     private MomentumEngine engine() {
         MomentumProperties p = new MomentumProperties();
+        p.setVolumeMultiple(0);   // these tests feed no volume; MomentumCandleSignalTest covers the volume check
         p.setLogDir(tmp.toString());
         p.setTraceSymbols(Set.of("ABC"));
         engine = new MomentumEngine(p, null, null, new MomentumEngineTest.FakeBroker(), new MomentumJournal(p), () -> clock);
