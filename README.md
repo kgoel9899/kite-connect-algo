@@ -248,6 +248,29 @@ export KITE_API_SECRET=your_api_secret
 **Never commit real credentials.** `application.properties` is tracked, so anything placed
 there ends up in git history permanently.
 
+### Page login and https
+
+The dashboard and every API call need a login. There is one user: the username comes from
+`KITE_UI_USERNAME` (default `kg`) and the password from `KITE_UI_PASSWORD`. With no password set
+the app still starts and trades, but nobody can log in. Five wrong passwords from one IP lock that
+IP out for 15 minutes. Sessions last 8 hours; **Log out** is at the top right of the page.
+API calls without a session get `401`; page visits, including `/api/strategy/login` and the Kite
+callback, go to the login page and carry on to where you were once you sign in.
+
+https is switched on with Spring Boot's own settings, which the start script sets only when it
+finds the certificate:
+
+```bash
+export SERVER_SSL_ENABLED=true
+export SERVER_SSL_KEY_STORE=/home/ec2-user/kite-ui.p12
+export SERVER_SSL_KEY_STORE_TYPE=PKCS12
+export SERVER_SSL_KEY_STORE_PASSWORD=...
+```
+
+With https on, the session cookie is `Secure`, `HttpOnly` and `SameSite=Lax`, and plain http on
+9899 is refused. The certificate is self-signed (made once with `keytool`), so the browser warns
+the first time.
+
 ### Run
 
 ```bash
@@ -285,8 +308,11 @@ from a clean AMI. Three Lambdas drive that cycle, each in its own repository:
  morning   ──►  start-ec2-lambda-kite
                   RunInstances from AMI_ID, tagged CreatedFor=Kite
                   user-data installs Java 17, pulls app.jar from S3,
-                  reads the Kite key and secret from SSM Parameter Store
-                  (/kite/api-key, /kite/api-secret) into the environment,
+                  reads the Kite key and secret and the page login from SSM
+                  Parameter Store (/kite/api-key, /kite/api-secret,
+                  /kite/ui-username, /kite/ui-password) into the environment,
+                  and, if S3_KEYSTORE_PATH is set, pulls the https certificate
+                  and reads its password from /kite/tls-keystore-password,
                   runs it with --spring.profiles.active=prod
                   registers a systemd unit that ships logs to S3 on shutdown
                   tries SUBNET_ID_A → B → C, so one full AZ doesn't lose the day
@@ -312,7 +338,7 @@ by uploading it to S3**, not by copying it to a host; the next morning's launch 
 whatever is there.
 
 The start Lambda takes all of its configuration from environment variables — `AMI_ID`,
-`INSTANCE_TYPE`, `S3_JAR_PATH`, `S3_PATH`, `KEY_NAME`, `SECURITY_GROUP_ID`, `SUBNET_ID_A/B/C`
+`INSTANCE_TYPE`, `S3_JAR_PATH`, `S3_KEYSTORE_PATH`, `S3_PATH`, `KEY_NAME`, `SECURITY_GROUP_ID`, `SUBNET_ID_A/B/C`
 and `IAM_INSTANCE_PROFILE_ARN` — so no account-specific values live in that repository.
 
 ---
