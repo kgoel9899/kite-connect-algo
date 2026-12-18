@@ -1,0 +1,57 @@
+# Builds the app jar on every push to momentum-15s that changes the code, runs the tests,
+# and uploads the jar to S3, where the start Lambda's EC2 boot script picks it up.
+# The running instance keeps the jar it started with; the new jar is used from the next boot.
+#
+# AWS access uses GitHub's OIDC login, so no AWS keys are stored in GitHub. One-time setup:
+# an IAM role that trusts token.actions.githubusercontent.com for this repo and branch,
+# allowed only s3:PutObject on the jar, with its ARN saved as the repository variable AWS_ROLE_ARN.
+name: Build jar and upload to S3
+
+on:
+  push:
+    branches: [momentum-15s]
+    paths: ['src/**', 'pom.xml']
+  workflow_dispatch:
+
+permissions:
+  id-token: write
+  contents: read
+
+concurrency:
+  group: upload-jar
+  cancel-in-progress: false
+
+env:
+  AWS_REGION: ap-south-1
+  S3_JAR: s3://kite-java-s3-jar-kg/kite-connect-test-0.0.1-SNAPSHOT.jar
+
+jobs:
+  build-and-upload:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: maven
+
+      - name: Build and test
+        run: mvn -B clean package
+
+      - name: Check the AWS role is set
+        run: |
+          if [ -z "${{ vars.AWS_ROLE_ARN }}" ]; then
+            echo "::error::Set the repository variable AWS_ROLE_ARN (Settings > Secrets and variables > Actions > Variables)"
+            exit 1
+          fi
+
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Upload the jar to S3
+        run: aws s3 cp target/kite-connect-test-0.0.1-SNAPSHOT.jar "$S3_JAR" --no-progress
