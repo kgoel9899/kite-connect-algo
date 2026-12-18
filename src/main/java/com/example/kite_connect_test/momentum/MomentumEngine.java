@@ -658,9 +658,9 @@ public class MomentumEngine implements TickListener {
      * High and low are not used, and a candle that started before the entry start time is ignored.
      */
     private void onSignalCandle(SymbolState st, CandleBuilder.Candle c, double ltp, long atMillis) {
-        double avgVolume = -1;
+        long maxVolume = -1;
         if (st.volumes != null) {
-            avgVolume = st.volumes.averageBefore(c.startMillis());
+            maxVolume = st.volumes.maxBefore(c.startMillis());
             st.volumes.add(c.startMillis(), c.volume());
         }
         if (c.open() <= 0 || ltp <= 0) return;
@@ -685,7 +685,7 @@ public class MomentumEngine implements TickListener {
             }
             stats.signals.increment();
             if (st.volumes != null) {
-                String low = volumeTooLow(c.volume(), avgVolume);
+                String low = volumeTooLow(c.volume(), maxVolume);
                 if (low != null) {
                     logger.info("Momentum {} {} signal skipped: {} ({}s candle from {}, {}%)", st.sym.tradingSymbol(),
                             up ? "UP" : "DOWN", low, props.getWindowSeconds(), timeIst(c.startMillis()), fmt2(movePct));
@@ -696,7 +696,8 @@ public class MomentumEngine implements TickListener {
             logger.info("Momentum SIGNAL {} {}: {}s candle from {} opened {} and closed {} ({}%), high {} low {}, {} ticks, volume {}{}; price now {}",
                     st.sym.tradingSymbol(), up ? "UP" : "DOWN", props.getWindowSeconds(), timeIst(c.startMillis()),
                     c.open(), c.close(), fmt2(movePct), c.high(), c.low(), c.ticks(), c.volume(),
-                    avgVolume > 0 ? " (" + fmt2(c.volume() / avgVolume) + "x the average)" : "", ltp);
+                    maxVolume > 0 ? " (" + fmt2((double) c.volume() / maxVolume) + "x the biggest of the last "
+                            + props.getVolumeLookbackCandles() + ")" : "", ltp);
             double breakout = props.isEntryOnBreakout() ? (up ? c.high() : c.low()) : 0;
             onSignal(st.sym, up, ltp, c.open(), atMillis, breakout);
         } else if (props.getNearMissFraction() > 0 && size >= props.getMovePct() * props.getNearMissFraction()) {
@@ -713,16 +714,16 @@ public class MomentumEngine implements TickListener {
     }
 
     /**
-     * Null if the signal candle's volume is at least volumeMultiple times the average of the
-     * volumeLookbackCandles periods before it; otherwise why not.
+     * Null if the signal candle's volume is at least volumeMultiple times the volume of every one of the
+     * volumeLookbackCandles periods before it (so of the biggest); otherwise why not.
      */
-    String volumeTooLow(long volume, double avgVolume) {
+    String volumeTooLow(long volume, long maxVolume) {
         int n = props.getVolumeLookbackCandles();
-        if (avgVolume < 0) return "volume history under " + n + " candles";
-        if (volume >= props.getVolumeMultiple() * avgVolume && volume > 0) return null;
-        String times = avgVolume > 0 ? fmt2(volume / avgVolume) + "x" : "0";
-        return "volume " + volume + " is " + times + " the last " + n + " candles' average of "
-                + fmt2(avgVolume) + ", needs " + fmt2(props.getVolumeMultiple()) + "x";
+        if (maxVolume < 0) return "volume history under " + n + " candles";
+        if (volume >= props.getVolumeMultiple() * maxVolume && volume > 0) return null;
+        String times = maxVolume > 0 ? fmt2((double) volume / maxVolume) + "x" : "0";
+        return "volume " + volume + " is " + times + " the biggest of the last " + n + " candles ("
+                + maxVolume + "), needs " + fmt2(props.getVolumeMultiple()) + "x";
     }
 
     private void onTick(Map<Long, SymbolState> states, long token, double ltp, long atMillis,

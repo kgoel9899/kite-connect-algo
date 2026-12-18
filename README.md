@@ -64,8 +64,8 @@ out at once (`momentum.exclude-auction-only`). From 10:00, each stock's ticks ar
 15-second candles (10:00:00-10:00:15, 10:00:15-10:00:30...). When a candle ends (checked one second
 later, at 10:00:16), a close at least 0.8% above its open buys and 0.8% below sells short, intraday
 (MIS); the candle's high and low are not used (`momentum.signal-on-candle-close`; false brings back
-the older rolling 15-second window). The candle must also trade at least 3 times the average volume
-of the 15 candles before it, a 15-second stretch with no trades counting as zero; a stock watched for
+the older rolling 15-second window). The candle must also trade at least 3 times the volume of every
+one of the 15 candles before it (so 3 times the biggest), a 15-second stretch with no trades counting as zero; a stock watched for
 under 15 candles cannot signal yet (`momentum.volume-multiple`, 0 turns this off;
 `momentum.volume-lookback-candles`). The trade is not entered at once: it waits for the price to go
 above that candle's high (below its low for a sell) and is cancelled if that has not happened within
@@ -148,7 +148,7 @@ uploads the `logs/` folder to S3 at shutdown. Search the file for these prefixes
 | `Momentum jump` | A move of `jump-pct` or more between two ticks of one stock, the usual sign of ticks that never arrived (Kite has no sequence numbers). |
 | `sent no tick for` / `ticking again` | Stocks silent for `silent-symbol-seconds` in market hours, and when they come back. |
 | `waited ... ms in the ring` | A shard fell behind by more than `queue-lag-warn-millis`. |
-| `Momentum SIGNAL` | A 15-second candle that closed 0.8% or more from its open: its start time, open, close, high, low, tick count, volume and how many times the average volume that is, and the price now. |
+| `Momentum SIGNAL` | A 15-second candle that closed 0.8% or more from its open: its start time, open, close, high, low, tick count, volume and how many times the biggest of the last 15 candles that is, and the price now. |
 | `waiting to BUY/SELL` | A signal whose entry waits for the price to pass the candle's high or low, and until when. `price did not go above ... by` is one that gave up. |
 | `losses reached the daily loss limit` / `day summary` | When paper losses reached `max-daily-loss` (real trading would stop there), and at square-off the P&L up to that point and after it, then the buy and sell trades apart. |
 | `done for the day` | A stock unsubscribed because its trade closed or its entry was dropped, and how many are still watched. |

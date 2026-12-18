@@ -1,9 +1,8 @@
 package com.example.kite_connect_test.momentum;
 
 /**
- * Volumes of one stock's recent signal candles, so a new candle's volume can be compared with the
- * average of the periods just before it. A period with no ticks made no candle and counts as zero
- * volume. Not thread-safe: owned by one shard thread.
+ * Volumes of one stock's recent signal candles, so a new candle's volume can be compared with each
+ * of the periods just before it. A period with no ticks made no candle and counts as zero volume. Not thread-safe: owned by one shard thread.
  */
 final class VolumeHistory {
 
@@ -23,17 +22,17 @@ final class VolumeHistory {
     }
 
     /**
-     * Average volume of the {@code periods} candle periods before the one starting at {@code startMillis},
+     * Highest volume among the {@code periods} candle periods before the one starting at {@code startMillis},
      * or -1 if this stock was not watched for that whole stretch yet.
      */
-    double averageBefore(long startMillis) {
+    long maxBefore(long startMillis) {
         long from = startMillis - periods * lengthMillis;
         if (firstStart == Long.MIN_VALUE || firstStart > from) return -1;
-        long sum = 0;
+        long max = 0;
         for (int i = 0; i < periods; i++) {
-            if (starts[i] >= from && starts[i] < startMillis) sum += volumes[i];
+            if (starts[i] >= from && starts[i] < startMillis) max = Math.max(max, volumes[i]);
         }
-        return (double) sum / periods;
+        return max;
     }
 
     /** Records a finished candle. */

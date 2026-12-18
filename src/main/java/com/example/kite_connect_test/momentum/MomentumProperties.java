@@ -48,12 +48,12 @@ public class MomentumProperties {
     /** A candle is checked this long after it ends, so ticks still on their way can land in it. */
     private long candleCloseGraceMillis = 1000;
     /**
-     * A signal candle also needs volume of at least this many times the average volume of the
+     * A signal candle also needs volume of at least this many times the volume of every one of the
      * volumeLookbackCandles candle periods before it (a period with no trades counts as zero). 0 = off.
      * Needs tickMode full; ignored otherwise.
      */
     private double volumeMultiple = 3.0;
-    /** How many candle periods before the signal candle make up that average. */
+    /** How many candle periods before the signal candle it is compared with. */
     private int volumeLookbackCandles = 15;
 
     // ---- listing day ----
