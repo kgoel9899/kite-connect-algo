@@ -53,24 +53,30 @@ class MomentumMathTest {
     }
 
     @Test
-    void tightStopStartsAtHalfAPercentThenCostThenOnePercent() {
-        assertEquals(-0.5, StopMath.tightStopPct(0.0, 0.5, 1), 1e-9);
-        assertEquals(-0.5, StopMath.tightStopPct(0.99, 0.5, 1), 1e-9);
-        assertEquals(0, StopMath.tightStopPct(1.0, 0.5, 1), 1e-9);
-        assertEquals(1, StopMath.tightStopPct(2.4, 0.5, 1), 1e-9);
-        assertEquals(2, StopMath.tightStopPct(3.0, 0.5, 1), 1e-9);
+    void stopStaysAtOnePercentUntilTwoThenTrailsTwoBehind() {
+        assertEquals(-1, StopMath.trailedStopPct(0.0, 1, 1, 2), 1e-9);
+        assertEquals(-1, StopMath.trailedStopPct(-0.8, 1, 1, 2), 1e-9);
+        assertEquals(-1, StopMath.trailedStopPct(1.5, 1, 1, 2), 1e-9);   // +1.5%: still -1%
+        assertEquals(0, StopMath.trailedStopPct(1.9999999999999, 1, 1, 2), 1e-9);  // float noise at exactly 2% counts as 2%
+        assertEquals(0, StopMath.trailedStopPct(2.0, 1, 1, 2), 1e-9);    // +2%: cost
+        assertEquals(1, StopMath.trailedStopPct(3.7, 1, 1, 2), 1e-9);    // +3.7%: +1%
+        assertEquals(3, StopMath.trailedStopPct(5.5, 1, 1, 2), 1e-9);    // +5.5%: +3%
     }
 
     @Test
-    void trailingFollowsKgsSteps() {
-        assertEquals(-2, StopMath.trailedStopPct(0.4, 2, 1), 1e-9);
-        assertEquals(-2, StopMath.trailedStopPct(-1.5, 2, 1), 1e-9);
-        assertEquals(-1, StopMath.trailedStopPct(1.0, 2, 1), 1e-9);   // +1% -> stop at -1%
-        assertEquals(0, StopMath.trailedStopPct(1.0, 1, 1), 1e-9);    // 1% start: +1% -> stop at cost
-        assertEquals(1, StopMath.trailedStopPct(2.3, 1, 1), 1e-9);    // +2.3% -> stop at +1%
-        assertEquals(0, StopMath.trailedStopPct(2.0, 2, 1), 1e-9);    // +2% -> stop at cost
-        assertEquals(1, StopMath.trailedStopPct(3.7, 2, 1), 1e-9);    // +3% -> stop at +1%
-        assertEquals(-1, StopMath.trailedStopPct(0.9999999999999, 2, 1), 1e-9); // float noise at exactly 1%
+    void tightStartIsThreeQuartersThenTheSameTrail() {
+        assertEquals(-0.75, StopMath.trailedStopPct(0.0, 0.75, 1, 2), 1e-9);
+        assertEquals(-0.75, StopMath.trailedStopPct(1.2, 0.75, 1, 2), 1e-9);
+        assertEquals(0, StopMath.trailedStopPct(2.0, 0.75, 1, 2), 1e-9);
+        assertEquals(2, StopMath.trailedStopPct(4.1, 0.75, 1, 2), 1e-9);
+    }
+
+    @Test
+    void lagEqualToStartGivesTheOldTwoPercentRule() {
+        assertEquals(-2, StopMath.trailedStopPct(0.4, 2, 1, 2), 1e-9);
+        assertEquals(-1, StopMath.trailedStopPct(1.0, 2, 1, 2), 1e-9);
+        assertEquals(0, StopMath.trailedStopPct(2.0, 2, 1, 2), 1e-9);
+        assertEquals(1, StopMath.trailedStopPct(3.7, 2, 1, 2), 1e-9);
     }
 
     @Test

@@ -73,9 +73,10 @@ above that candle's high (below its low for a sell) and is cancelled if that has
 SL entry order with the trigger at the high; if the price is already past the high when the candle
 is checked, it enters at once. For real trades, a waiting entry takes one of the open-trade slots. Each stock trades at most once a day, so once
 its trade closes, or its waiting entry is dropped, it is unsubscribed for the rest of the day
-(`momentum.unsubscribe-after-trade`), unless another strategy was already watching it. The stop starts 1% away and trails in 1% steps: at +1% profit it moves to cost,
-at +2% to +1%, at +3% to +2%, and so on. Alongside every momentum trade, a paper-only companion
-at the same entry and quantity tries a tighter stop: it starts 0.5% away, moves to cost at +1% and to +1% at +2%,
+(`momentum.unsubscribe-after-trade`), unless another strategy was already watching it. The stop starts 1% away and stays there until the trade is up 2%; from then it sits 2% below
+the best whole percent reached: cost at +2%, +1% at +3%, +2% at +4%, and so on (`momentum.initial-stop-pct`,
+`momentum.trail-step-pct`, `momentum.trail-lag-pct`). Alongside every momentum trade, a paper-only companion
+at the same entry and quantity tries a tighter start: it starts 0.75% away and then trails exactly like the main trade,
 and closes with the main trade if that goes first (`momentum.tight-initial-stop-pct`, 0 turns it off). It never
 reaches Kite; it shows in the Tight stop and Tight PnL columns and in `momentum-trades-tight-stop-<date>.csv`. New momentum trades stop at 15:15 and everything is
 squared off at 15:20, before Zerodha's 15:25 MIS auto square-off. The other strategies keep

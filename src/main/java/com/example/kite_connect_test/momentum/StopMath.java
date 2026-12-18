@@ -16,25 +16,18 @@ public final class StopMath {
 
     /**
      * The stop level, in percent of entry (negative = below cost for a long), that the trailing
-     * rule allows at this profit. Starts at -initialStopPct; each full trailStepPct of profit
-     * moves it up by trailStepPct. With 2 and 1: profit 1% gives -1%, profit 2% gives 0 (cost),
-     * profit 3% gives +1%, and so on.
+     * rule allows at this profit. It starts at -initialStopPct. Once profit reaches whole trailStepPct
+     * steps, the stop sits trailLagPct below the last step reached, but never below the start.
+     * With 1, 1 and 2: profit under 2% gives -1%, 2% gives 0 (cost), 3% gives +1%, 4% gives +2%.
+     * With 0.75, 1 and 2 it is the same except the start, -0.75%.
+     * With initialStopPct equal to trailLagPct it moves one step at once: 2, 1, 2 gives -2%, then
+     * -1% at +1%, cost at +2%.
      */
-    public static double trailedStopPct(double profitPct, double initialStopPct, double trailStepPct) {
+    public static double trailedStopPct(double profitPct, double initialStopPct, double trailStepPct,
+                                        double trailLagPct) {
         int steps = (int) Math.floor(profitPct / trailStepPct + 1e-9);
         if (steps < 0) steps = 0;
-        return -initialStopPct + steps * trailStepPct;
-    }
-
-    /**
-     * The tight companion trade's stop: -initialStopPct until profit reaches one trailStepPct, then
-     * cost, and up one trailStepPct for each further step. With 0.5 and 1: profit under 1% gives -0.5%,
-     * 1% gives 0 (cost), 2% gives +1%, 3% gives +2%.
-     */
-    public static double tightStopPct(double profitPct, double initialStopPct, double trailStepPct) {
-        int steps = (int) Math.floor(profitPct / trailStepPct + 1e-9);
-        if (steps < 1) return -initialStopPct;
-        return (steps - 1) * trailStepPct;
+        return Math.max(-initialStopPct, steps * trailStepPct - trailLagPct);
     }
 
     /** Trigger price for a stop at stopPct (percent of entry, negative = loss). */

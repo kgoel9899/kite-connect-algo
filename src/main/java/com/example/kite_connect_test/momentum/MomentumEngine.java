@@ -178,14 +178,15 @@ public class MomentumEngine implements TickListener {
         // the stocks are picked at the selection time (09:55) from how much each has traded; housekeeping starts it
         tickerManager.addConnectedListener(this::maybeLoadUniverse);
         tickerManager.addListener(this);
-        logger.info("Momentum strategy ready: {} mode, {} shards, ring of {} slots, {}% {} {}s, {}, stop {}% trailing every {}%",
+        logger.info("Momentum strategy ready: {} mode, {} shards, ring of {} slots, {}% {} {}s, {}, stop {}% then {}% behind each {}% step, tight paper stop {}%",
                 props.isLive() ? "LIVE" : "PAPER", shardCount, props.getRingBufferSize(), props.getMovePct(),
                 props.isSignalOnCandleClose() ? "open-to-close in each finished" : "inside a rolling",
                 props.getWindowSeconds(),
                 props.isSignalOnCandleClose() && props.isEntryOnBreakout()
                         ? "entry waits up to " + props.getBreakoutWaitSeconds() + "s for the candle's high or low"
                         : "entry at once",
-                props.getInitialStopPct(), props.getTrailStepPct());
+                props.getInitialStopPct(), props.getTrailLagPct(), props.getTrailStepPct(),
+                props.getTightInitialStopPct());
     }
 
     @PreDestroy
@@ -1179,7 +1180,8 @@ public class MomentumEngine implements TickListener {
                     closeTight(pos, pos.tightStopTrigger, "stop");
                     tightClosed = true;
                 } else {
-                    double want = StopMath.tightStopPct(profit, props.getTightInitialStopPct(), props.getTrailStepPct());
+                    double want = StopMath.trailedStopPct(profit, props.getTightInitialStopPct(), props.getTrailStepPct(),
+                            props.getTrailLagPct());
                     if (want > pos.tightStopPct + 1e-9) {
                         pos.tightStopPct = want;
                         pos.tightStopTrigger = StopMath.stopTrigger(pos.isLong, pos.entryPrice, want, pos.symbol.tickSize());
@@ -1196,7 +1198,8 @@ public class MomentumEngine implements TickListener {
                 }
             }
             if (paperEvent == null) {
-                double want = StopMath.trailedStopPct(profit, props.getInitialStopPct(), props.getTrailStepPct());
+                double want = StopMath.trailedStopPct(profit, props.getInitialStopPct(), props.getTrailStepPct(),
+                        props.getTrailLagPct());
                 if (want > pos.desiredStopPct + 1e-9) {
                     pos.desiredStopPct = want;
                     if (!pos.live) {
@@ -1838,6 +1841,8 @@ public class MomentumEngine implements TickListener {
         m.put("tradesAfterLossLimit", tradesAfterLossLimit);
         m.put("tightRealisedPnl", Math.round(tightRealisedPnl * 100) / 100.0);
         m.put("tightInitialStopPct", props.getTightInitialStopPct());
+        m.put("initialStopPct", props.getInitialStopPct());
+        m.put("trailLagPct", props.getTrailLagPct());
         m.put("paused", paused);
         m.put("pauseReason", pauseReason);
         m.put("squaredOff", squaredOff);

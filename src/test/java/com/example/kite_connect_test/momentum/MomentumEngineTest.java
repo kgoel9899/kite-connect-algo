@@ -33,9 +33,13 @@ class MomentumEngineTest {
     }
 
     private MomentumEngine engine(boolean live, MomentumBroker broker) {
+        return engine(live, broker, 2);   // the prices below were worked out with a 2% starting stop
+    }
+
+    private MomentumEngine engine(boolean live, MomentumBroker broker, double initialStopPct) {
         MomentumProperties p = new MomentumProperties();
         p.setVolumeMultiple(0);   // these tests feed no volume; MomentumCandleSignalTest covers the volume check
-        p.setInitialStopPct(2);   // the prices below were worked out with a 2% starting stop
+        p.setInitialStopPct(initialStopPct);
         p.setLive(live);
         p.setLogDir(tmp.toString());
         p.setSignalOnCandleClose(false);   // these tests are about entries and exits, so they use the quick rolling-window signal
@@ -82,41 +86,49 @@ class MomentumEngineTest {
     }
 
     @Test
-    void tightCompanionStopsOutAtHalfAPercentWhileTheTradeStaysOpen() {
+    void tightCompanionStopsOutAtThreeQuartersWhileTheTradeStaysOpen() {
         engine(false, new FakeBroker());
         tick(1000, 0);
         tick(1009, 5_000);                        // buy 9 at 1009
         MomentumPosition p = engine.positions().get(0);
         assertTrue(p.tightOpen);
-        assertEquals(-0.5, p.tightStopPct, 1e-9);
-        assertEquals(1003.95, p.tightStopTrigger, 1e-9);   // 1009 * 0.995 rounded down to the tick
-        tick(1003.9, 10_000);
+        assertEquals(-0.75, p.tightStopPct, 1e-9);
+        assertEquals(1001.40, p.tightStopTrigger, 1e-9);   // 1009 * 0.9925 rounded down to the tick
+        tick(1001.35, 10_000);
         assertFalse(p.tightOpen);
         assertEquals("stop", p.tightExitReason);
-        assertEquals((1003.95 - 1009) * 9, p.tightPnl(), 1e-6);
+        assertEquals((1001.40 - 1009) * 9, p.tightPnl(), 1e-6);
         assertEquals(p.tightPnl(), engine.tightRealisedPnl(), 1e-6);
-        assertEquals(MomentumPosition.Status.OPEN, p.status);   // the main trade's stop is further away
+        assertEquals(MomentumPosition.Status.OPEN, p.status);   // the main trade's stop is at -1%
         assertEquals(0, engine.realisedPnl(), 1e-9);
     }
 
     @Test
-    void tightCompanionMovesToCostAtOnePercentAndToOnePercentAtTwo() {
-        engine(false, new FakeBroker());
+    void bothStopsHoldUntilTwoPercentThenTrailTwoBehind() {
+        engine(false, new FakeBroker(), 1);   // the shipped settings: 1% start, 0.75% tight start, 2% lag
         tick(1000, 0);
         tick(1009, 5_000);
         MomentumPosition p = engine.positions().get(0);
-        tick(1015, 10_000);                       // +0.6%: no change
-        assertEquals(-0.5, p.tightStopPct, 1e-9);
-        tick(1019.2, 20_000);                     // +1%
+        assertEquals(-1, p.stopPct, 1e-9);
+        tick(1019.2, 10_000);                     // +1%: neither moves
+        assertEquals(-1, p.stopPct, 1e-9);
+        assertEquals(-0.75, p.tightStopPct, 1e-9);
+        tick(1004, 15_000);                       // a dip to -0.5% keeps both trades
+        assertTrue(p.tightOpen);
+        assertEquals(MomentumPosition.Status.OPEN, p.status);
+        tick(1029.2, 20_000);                     // +2%: both at cost
+        assertEquals(0, p.stopPct, 1e-9);
         assertEquals(0, p.tightStopPct, 1e-9);
         assertEquals(1009.00, p.tightStopTrigger, 1e-9);
-        tick(1029.2, 40_000);                     // +2%
+        tick(1039.3, 40_000);                     // +3%: both at +1%
+        assertEquals(1, p.stopPct, 1e-9);
         assertEquals(1, p.tightStopPct, 1e-9);
         assertEquals(1019.05, p.tightStopTrigger, 1e-9);
+        assertEquals(1019.05, p.stopTrigger, 1e-9);
         tick(1019, 50_000);                       // back through +1%
         assertFalse(p.tightOpen);
         assertEquals((1019.05 - 1009) * 9, p.tightPnl(), 1e-6);
-        assertEquals(MomentumPosition.Status.OPEN, p.status);   // the main stop is at cost
+        assertEquals((1019.05 - 1009) * 9, p.pnl(), 1e-6);
     }
 
     @Test
