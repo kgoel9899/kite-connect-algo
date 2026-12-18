@@ -35,6 +35,7 @@ class MomentumEngineTest {
     private MomentumEngine engine(boolean live, MomentumBroker broker) {
         MomentumProperties p = new MomentumProperties();
         p.setVolumeMultiple(0);   // these tests feed no volume; MomentumCandleSignalTest covers the volume check
+        p.setInitialStopPct(2);   // the prices below were worked out with a 2% starting stop
         p.setLive(live);
         p.setLogDir(tmp.toString());
         p.setSignalOnCandleClose(false);   // these tests are about entries and exits, so they use the quick rolling-window signal

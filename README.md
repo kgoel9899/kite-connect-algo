@@ -73,8 +73,8 @@ above that candle's high (below its low for a sell) and is cancelled if that has
 SL entry order with the trigger at the high; if the price is already past the high when the candle
 is checked, it enters at once. For real trades, a waiting entry takes one of the open-trade slots. Each stock trades at most once a day, so once
 its trade closes, or its waiting entry is dropped, it is unsubscribed for the rest of the day
-(`momentum.unsubscribe-after-trade`), unless another strategy was already watching it. The stop starts 2% away and trails in 1% steps: at +1% profit it moves to -1%,
-at +2% to cost, at +3% to +1%, and so on. New momentum trades stop at 15:15 and everything is
+(`momentum.unsubscribe-after-trade`), unless another strategy was already watching it. The stop starts 1% away and trails in 1% steps: at +1% profit it moves to cost,
+at +2% to +1%, at +3% to +2%, and so on. New momentum trades stop at 15:15 and everything is
 squared off at 15:20, before Zerodha's 15:25 MIS auto square-off. The other strategies keep
 their own timings.
 

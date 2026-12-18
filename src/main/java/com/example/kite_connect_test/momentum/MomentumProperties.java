@@ -70,7 +70,7 @@ public class MomentumProperties {
 
     // ---- exits ----
     /** Initial stop distance from entry, in percent. */
-    private double initialStopPct = 2.0;
+    private double initialStopPct = 1.0;
     /** Every time profit grows by this much, the stop moves up by the same amount. */
     private double trailStepPct = 1.0;
     /** Square off everything still open at this time (IST). */

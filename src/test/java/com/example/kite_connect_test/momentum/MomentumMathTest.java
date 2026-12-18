@@ -57,6 +57,8 @@ class MomentumMathTest {
         assertEquals(-2, StopMath.trailedStopPct(0.4, 2, 1), 1e-9);
         assertEquals(-2, StopMath.trailedStopPct(-1.5, 2, 1), 1e-9);
         assertEquals(-1, StopMath.trailedStopPct(1.0, 2, 1), 1e-9);   // +1% -> stop at -1%
+        assertEquals(0, StopMath.trailedStopPct(1.0, 1, 1), 1e-9);    // 1% start: +1% -> stop at cost
+        assertEquals(1, StopMath.trailedStopPct(2.3, 1, 1), 1e-9);    // +2.3% -> stop at +1%
         assertEquals(0, StopMath.trailedStopPct(2.0, 2, 1), 1e-9);    // +2% -> stop at cost
         assertEquals(1, StopMath.trailedStopPct(3.7, 2, 1), 1e-9);    // +3% -> stop at +1%
         assertEquals(-1, StopMath.trailedStopPct(0.9999999999999, 2, 1), 1e-9); // float noise at exactly 1%
