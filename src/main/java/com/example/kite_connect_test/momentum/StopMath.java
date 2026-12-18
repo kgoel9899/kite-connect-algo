@@ -26,6 +26,17 @@ public final class StopMath {
         return -initialStopPct + steps * trailStepPct;
     }
 
+    /**
+     * The tight companion trade's stop: -initialStopPct until profit reaches one trailStepPct, then
+     * cost, and up one trailStepPct for each further step. With 0.5 and 1: profit under 1% gives -0.5%,
+     * 1% gives 0 (cost), 2% gives +1%, 3% gives +2%.
+     */
+    public static double tightStopPct(double profitPct, double initialStopPct, double trailStepPct) {
+        int steps = (int) Math.floor(profitPct / trailStepPct + 1e-9);
+        if (steps < 1) return -initialStopPct;
+        return (steps - 1) * trailStepPct;
+    }
+
     /** Trigger price for a stop at stopPct (percent of entry, negative = loss). */
     public static double stopTrigger(boolean isLong, double entry, double stopPct, double tick) {
         if (isLong) {

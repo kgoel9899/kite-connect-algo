@@ -82,6 +82,59 @@ class MomentumEngineTest {
     }
 
     @Test
+    void tightCompanionStopsOutAtHalfAPercentWhileTheTradeStaysOpen() {
+        engine(false, new FakeBroker());
+        tick(1000, 0);
+        tick(1009, 5_000);                        // buy 9 at 1009
+        MomentumPosition p = engine.positions().get(0);
+        assertTrue(p.tightOpen);
+        assertEquals(-0.5, p.tightStopPct, 1e-9);
+        assertEquals(1003.95, p.tightStopTrigger, 1e-9);   // 1009 * 0.995 rounded down to the tick
+        tick(1003.9, 10_000);
+        assertFalse(p.tightOpen);
+        assertEquals("stop", p.tightExitReason);
+        assertEquals((1003.95 - 1009) * 9, p.tightPnl(), 1e-6);
+        assertEquals(p.tightPnl(), engine.tightRealisedPnl(), 1e-6);
+        assertEquals(MomentumPosition.Status.OPEN, p.status);   // the main trade's stop is further away
+        assertEquals(0, engine.realisedPnl(), 1e-9);
+    }
+
+    @Test
+    void tightCompanionMovesToCostAtOnePercentAndToOnePercentAtTwo() {
+        engine(false, new FakeBroker());
+        tick(1000, 0);
+        tick(1009, 5_000);
+        MomentumPosition p = engine.positions().get(0);
+        tick(1015, 10_000);                       // +0.6%: no change
+        assertEquals(-0.5, p.tightStopPct, 1e-9);
+        tick(1019.2, 20_000);                     // +1%
+        assertEquals(0, p.tightStopPct, 1e-9);
+        assertEquals(1009.00, p.tightStopTrigger, 1e-9);
+        tick(1029.2, 40_000);                     // +2%
+        assertEquals(1, p.tightStopPct, 1e-9);
+        assertEquals(1019.05, p.tightStopTrigger, 1e-9);
+        tick(1019, 50_000);                       // back through +1%
+        assertFalse(p.tightOpen);
+        assertEquals((1019.05 - 1009) * 9, p.tightPnl(), 1e-6);
+        assertEquals(MomentumPosition.Status.OPEN, p.status);   // the main stop is at cost
+    }
+
+    @Test
+    void tightCompanionClosesWithTheTradeOnSquareOff() {
+        engine(false, new FakeBroker());
+        tick(1000, 0);
+        tick(1009, 5_000);
+        MomentumPosition p = engine.positions().get(0);
+        tick(1012, 10_000);
+        engine.exitAll("square-off");
+        assertEquals(MomentumPosition.Status.CLOSED, p.status);
+        assertFalse(p.tightOpen);
+        assertEquals(p.exitPrice, p.tightExitPrice, 1e-9);
+        assertEquals("square-off", p.tightExitReason);
+        assertEquals(p.pnl(), p.tightPnl(), 1e-6);
+    }
+
+    @Test
     void paperShortStopsOutAtTwoPercent() {
         engine(false, new FakeBroker());
         tick(1000, 0);

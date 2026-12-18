@@ -53,6 +53,15 @@ class MomentumMathTest {
     }
 
     @Test
+    void tightStopStartsAtHalfAPercentThenCostThenOnePercent() {
+        assertEquals(-0.5, StopMath.tightStopPct(0.0, 0.5, 1), 1e-9);
+        assertEquals(-0.5, StopMath.tightStopPct(0.99, 0.5, 1), 1e-9);
+        assertEquals(0, StopMath.tightStopPct(1.0, 0.5, 1), 1e-9);
+        assertEquals(1, StopMath.tightStopPct(2.4, 0.5, 1), 1e-9);
+        assertEquals(2, StopMath.tightStopPct(3.0, 0.5, 1), 1e-9);
+    }
+
+    @Test
     void trailingFollowsKgsSteps() {
         assertEquals(-2, StopMath.trailedStopPct(0.4, 2, 1), 1e-9);
         assertEquals(-2, StopMath.trailedStopPct(-1.5, 2, 1), 1e-9);

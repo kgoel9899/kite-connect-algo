@@ -51,6 +51,26 @@ public final class MomentumPosition {
     double lastPrice;
     double bestProfitPct;
 
+    /*
+     * Companion paper trade with a tighter stop (tightInitialStopPct), opened at the same price and
+     * quantity as this one and never sent to the broker, to compare the two stop rules. Its stop is
+     * always at or above this trade's, so it closes first or together with it.
+     */
+    boolean tightOpen;
+    boolean tightUsed;
+    double tightStopPct;
+    double tightStopTrigger;
+    double tightExitPrice;
+    String tightExitReason;
+    long tightClosedAtMillis;
+    double tightBestProfitPct;
+
+    synchronized double tightPnl() {
+        double ref = tightOpen ? lastPrice : tightExitPrice;
+        if (!tightUsed || qty == 0 || entryPrice == 0 || ref == 0) return 0;
+        return (isLong ? ref - entryPrice : entryPrice - ref) * qty;
+    }
+
     MomentumPosition(String id, MomentumSymbol symbol, boolean isLong, double signalPrice,
                      double referencePrice, long signalAtMillis, boolean live) {
         this.id = id;
@@ -72,11 +92,14 @@ public final class MomentumPosition {
         return new MomentumPositionView(id, symbol.tradingSymbol(), isLong ? "BUY" : "SELL", qty,
                 entryPrice, stopPct, stopTrigger, lastPrice, exitPrice, status.name(), exitReason,
                 Math.round(pnl() * 100) / 100.0, live, openedAtMillis > 0 ? openedAtMillis : signalAtMillis, closedAtMillis,
-                afterLossLimit);
+                afterLossLimit, tightUsed, tightOpen, tightStopPct, tightStopTrigger, tightExitPrice, tightExitReason,
+                Math.round(tightPnl() * 100) / 100.0);
     }
 
     public record MomentumPositionView(String id, String symbol, String side, int qty, double entryPrice,
                                        double stopPct, double stopTrigger, double lastPrice, double exitPrice,
                                        String status, String exitReason, double pnl, boolean live,
-                                       long openedAtMillis, long closedAtMillis, boolean afterLossLimit) {}
+                                       long openedAtMillis, long closedAtMillis, boolean afterLossLimit,
+                                       boolean tightUsed, boolean tightOpen, double tightStopPct, double tightStopTrigger,
+                                       double tightExitPrice, String tightExitReason, double tightPnl) {}
 }

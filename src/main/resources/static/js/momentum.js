@@ -27,9 +27,10 @@ function fillMomentumTable(tableId, summaryId, positions, label) {
   const tbody = document.querySelector(`#${tableId} tbody`);
   const summary = document.getElementById(summaryId);
   if (!tbody) return;
-  let pnl = 0, open = 0, wins = 0, losses = 0;
+  let pnl = 0, open = 0, wins = 0, losses = 0, tightPnl = 0;
   positions.forEach(p => {
     pnl += p.pnl || 0;
+    tightPnl += p.tightPnl || 0;
     if (p.status === 'CLOSED') {
       if ((p.pnl || 0) > 0) wins++;
       else if ((p.pnl || 0) < 0) losses++;
@@ -38,7 +39,8 @@ function fillMomentumTable(tableId, summaryId, positions, label) {
     }
   });
   if (summary) {
-    summary.textContent = `· ${positions.length} trades, ${open} open, ${wins} won, ${losses} lost · PnL ${pnl.toFixed(2)}`;
+    summary.textContent = `· ${positions.length} trades, ${open} open, ${wins} won, ${losses} lost · PnL ${pnl.toFixed(2)}`
+        + ` · tight-stop PnL ${tightPnl.toFixed(2)}`;
     summary.className = momentumPnlClass(pnl).replace('pnl-cell ', '');
   }
   tbody.replaceChildren();
@@ -54,12 +56,18 @@ function fillMomentumTable(tableId, summaryId, positions, label) {
     tr.appendChild(momentumCell((closed && p.exitReason ? `CLOSED: ${p.exitReason}` : p.status)
         + (p.afterLossLimit ? ' · after loss limit' : '')));
     tr.appendChild(momentumCell(Number(p.pnl || 0).toFixed(2), momentumPnlClass(p.pnl || 0)));
+    // the paper-only companion trade with the tighter stop
+    tr.appendChild(momentumCell(!p.tightUsed ? ''
+        : p.tightOpen ? `${momentumNum(p.tightStopTrigger)} (${p.tightStopPct}%)`
+        : `CLOSED at ${momentumNum(p.tightExitPrice)}: ${p.tightExitReason || ''}`));
+    tr.appendChild(momentumCell(p.tightUsed ? Number(p.tightPnl || 0).toFixed(2) : '',
+        p.tightUsed ? momentumPnlClass(p.tightPnl || 0) : ''));
     tbody.appendChild(tr);
   });
   if (positions.length === 0) {
     const tr = document.createElement('tr');
     const td = momentumCell(`No ${label} trades yet today`);
-    td.colSpan = 8;
+    td.colSpan = 10;
     tr.appendChild(td);
     tbody.appendChild(tr);
   }
@@ -74,10 +82,11 @@ async function loadMomentumTrades() {
     setMomentumLiveButton(status.mode === 'live');
     const positions = await posRes.json();
 
-    let total = 0;
-    positions.forEach(p => { total += p.pnl || 0; });
+    let total = 0, tightTotal = 0;
+    positions.forEach(p => { total += p.pnl || 0; tightTotal += p.tightPnl || 0; });
     summary.textContent = `${String(status.mode).toUpperCase()} mode · watching ${status.universe} stocks · `
         + `${status.open} open · ${status.tradesToday} trades today · PnL ${total.toFixed(2)}`
+        + (status.tightInitialStopPct > 0 ? ` · ${status.tightInitialStopPct}% tight-stop PnL ${tightTotal.toFixed(2)}` : '')
         + (status.paperLossLimitHitAt
             ? ` · loss limit of ${status.maxDailyLoss} reached at ${momentumTime(status.paperLossLimitHitAt)}:`
               + ` PnL ${Number(status.pnlBeforeLossLimit).toFixed(2)} up to then,`

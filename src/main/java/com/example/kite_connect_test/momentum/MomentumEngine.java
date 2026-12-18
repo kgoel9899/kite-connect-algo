@@ -104,6 +104,7 @@ public class MomentumEngine implements TickListener {
     private volatile long paperLossLimitHitAt = 0; // 0 until paper losses reach the limit
     private double pnlBeforeLossLimit = 0;        // guarded by this: trades taken before the limit
     private double pnlAfterLossLimit = 0;         // guarded by this: trades taken after it
+    private double tightRealisedPnl = 0;          // guarded by this: the tight-stop companion trades
     private int tradesAfterLossLimit = 0;         // guarded by this
     private volatile boolean paused = false;
     private volatile String pauseReason = "";
@@ -1102,6 +1103,11 @@ public class MomentumEngine implements TickListener {
             pos.desiredStopPct = pos.stopPct;
             pos.stopTrigger = StopMath.stopTrigger(pos.isLong, avgPrice, pos.stopPct, pos.symbol.tickSize());
             if (pos.lastPrice == 0) pos.lastPrice = avgPrice;
+            if (props.getTightInitialStopPct() > 0) {
+                pos.tightOpen = pos.tightUsed = true;
+                pos.tightStopPct = -props.getTightInitialStopPct();
+                pos.tightStopTrigger = StopMath.stopTrigger(pos.isLong, avgPrice, pos.tightStopPct, pos.symbol.tickSize());
+            }
         }
         journal.event(pos, "entered");
         logger.info("Momentum {}: in {} {} x{} at {}, stop {}% at {}", pos.id, pos.isLong ? "LONG" : "SHORT",
@@ -1160,11 +1166,27 @@ public class MomentumEngine implements TickListener {
         boolean queueModify = false;
         String paperEvent = null;
         double paperExitAt = 0;
+        boolean tightClosed = false, tightTrailed = false;
         synchronized (pos) {
             pos.lastPrice = ltp;
             if (pos.status != Status.OPEN) return;
             double profit = StopMath.profitPct(pos.isLong, pos.entryPrice, ltp);
             pos.bestProfitPct = Math.max(pos.bestProfitPct, profit);
+
+            if (pos.tightOpen) {
+                pos.tightBestProfitPct = Math.max(pos.tightBestProfitPct, profit);
+                if (pos.isLong ? ltp <= pos.tightStopTrigger : ltp >= pos.tightStopTrigger) {
+                    closeTight(pos, pos.tightStopTrigger, "stop");
+                    tightClosed = true;
+                } else {
+                    double want = StopMath.tightStopPct(profit, props.getTightInitialStopPct(), props.getTrailStepPct());
+                    if (want > pos.tightStopPct + 1e-9) {
+                        pos.tightStopPct = want;
+                        pos.tightStopTrigger = StopMath.stopTrigger(pos.isLong, pos.entryPrice, want, pos.symbol.tickSize());
+                        tightTrailed = true;
+                    }
+                }
+            }
 
             if (!pos.live) {
                 boolean hit = pos.isLong ? ltp <= pos.stopTrigger : ltp >= pos.stopTrigger;
@@ -1187,6 +1209,11 @@ public class MomentumEngine implements TickListener {
                 }
             }
         }
+        if (tightClosed) logTightClose(pos);
+        else if (tightTrailed) {
+            logger.info("Momentum {} tight stop: {} at {}, stop moved to {}% at {}", pos.id, pos.symbol.tradingSymbol(),
+                    ltp, fmt2(pos.tightStopPct), pos.tightStopTrigger);
+        }
         if ("stop".equals(paperEvent)) {
             onExitFilled(pos, paperExitAt, "stop");
         } else if ("trail".equals(paperEvent)) {
@@ -1199,6 +1226,27 @@ public class MomentumEngine implements TickListener {
                     ltp, fmt2(StopMath.profitPct(pos.isLong, pos.entryPrice, ltp)), fmt2(pos.desiredStopPct));
         }
         if (queueModify) queueStopModify(pos);
+    }
+
+    /** Closes the tight-stop companion; the caller holds the position's lock. */
+    private void closeTight(MomentumPosition pos, double price, String reason) {
+        pos.tightOpen = false;
+        pos.tightExitPrice = price;
+        pos.tightExitReason = reason;
+        pos.tightClosedAtMillis = clock.getAsLong();
+    }
+
+    private void logTightClose(MomentumPosition pos) {
+        double pnl = pos.tightPnl();
+        double day;
+        synchronized (this) {
+            tightRealisedPnl += pnl;
+            day = tightRealisedPnl;
+        }
+        journal.tightTrade(pos);
+        logger.info("Momentum {} tight stop: {} closed at {} ({}), entry {}, P&L {}, tight-stop day P&L {}", pos.id,
+                pos.symbol.tradingSymbol(), pos.tightExitPrice, pos.tightExitReason, pos.entryPrice,
+                String.format("%.2f", pnl), String.format("%.2f", day));
     }
 
     private void queueStopModify(MomentumPosition pos) {
@@ -1365,11 +1413,16 @@ public class MomentumEngine implements TickListener {
 
     private void onExitFilled(MomentumPosition pos, double avgPrice, String reason) {
         boolean lossLimitHit;
+        boolean tightClosed = false;
         synchronized (pos) {
             if (pos.status == Status.CLOSED || pos.status == Status.PENDING_ENTRY) return;
             pos.status = Status.CLOSED;
             pos.exitPrice = avgPrice;
             pos.closedAtMillis = clock.getAsLong();
+            if (pos.tightOpen) {   // square-off, close-all, silent stock...: the companion goes out with it
+                closeTight(pos, avgPrice, pos.exitReason != null && !"stop".equals(reason) ? pos.exitReason : reason);
+                tightClosed = true;
+            }
             if (pos.exitReason == null || "stop".equals(reason)) pos.exitReason = reason;
         }
         double pnl = pos.pnl();
@@ -1389,6 +1442,7 @@ public class MomentumEngine implements TickListener {
             lossLimitHit = (props.isPaperIgnoresTradeLimits() ? liveRealisedPnl : realisedPnl) <= -props.getMaxDailyLoss();
         }
         release(pos);
+        if (tightClosed) logTightClose(pos);
         journal.trade(pos);
         logger.info("Momentum {} {} closed at {} ({}), entry {}, best {}%, held {}s, P&L {}, day P&L {}{}", pos.id,
                 pos.symbol.tradingSymbol(), avgPrice, pos.exitReason, pos.entryPrice, fmt2(pos.bestProfitPct),
@@ -1782,6 +1836,8 @@ public class MomentumEngine implements TickListener {
         m.put("pnlBeforeLossLimit", Math.round(pnlBeforeLossLimit * 100) / 100.0);
         m.put("pnlAfterLossLimit", Math.round(pnlAfterLossLimit * 100) / 100.0);
         m.put("tradesAfterLossLimit", tradesAfterLossLimit);
+        m.put("tightRealisedPnl", Math.round(tightRealisedPnl * 100) / 100.0);
+        m.put("tightInitialStopPct", props.getTightInitialStopPct());
         m.put("paused", paused);
         m.put("pauseReason", pauseReason);
         m.put("squaredOff", squaredOff);
@@ -1820,6 +1876,7 @@ public class MomentumEngine implements TickListener {
     double liveRealisedPnl() { synchronized (this) { return liveRealisedPnl; } }
 
     double paperRealisedPnl() { synchronized (this) { return paperRealisedPnl; } }
+    double tightRealisedPnl() { synchronized (this) { return tightRealisedPnl; } }
 
     /** End-of-day P&L, split at the moment paper losses reached the daily loss limit. */
     void logDaySummary() {

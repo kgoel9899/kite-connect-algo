@@ -73,6 +73,12 @@ public class MomentumProperties {
     private double initialStopPct = 1.0;
     /** Every time profit grows by this much, the stop moves up by the same amount. */
     private double trailStepPct = 1.0;
+    /**
+     * Alongside every momentum trade, track a second paper-only trade at the same entry and quantity
+     * whose stop starts this far away (percent), moves to cost at one trailStepPct of profit and up one
+     * step for each step after that. Never sent to the broker. 0 = off.
+     */
+    private double tightInitialStopPct = 0.5;
     /** Square off everything still open at this time (IST). */
     private LocalTime squareOffTime = LocalTime.of(15, 20);
 

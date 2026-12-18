@@ -76,6 +76,18 @@ public class MomentumJournal {
         append("momentum-trades" + (p.afterLossLimit ? AFTER_LOSS_LIMIT : ""), "time,id,symbol,side,qty,signal_price,entry,exit,best_profit_pct,pnl,exit_reason,mode", line);
     }
 
+    /** The tight-stop companion of a trade, once it has closed. */
+    public void tightTrade(MomentumPosition p) {
+        String line;
+        synchronized (p) {
+            line = String.join(",", now(), p.id, p.symbol.tradingSymbol(), p.isLong ? "BUY" : "SELL",
+                    String.valueOf(p.qty), fmt(p.entryPrice), fmt(p.tightExitPrice),
+                    fmt(p.tightBestProfitPct), fmt(p.tightPnl()), csv(p.tightExitReason), "paper");
+        }
+        append("momentum-trades-tight-stop" + (p.afterLossLimit ? AFTER_LOSS_LIMIT : ""),
+                "time,id,symbol,side,qty,entry,exit,best_profit_pct,pnl,exit_reason,mode", line);
+    }
+
     /** One row per finished candle per stock, for checking the tick feed against a chart afterwards. */
     public void candle(MomentumSymbol s, CandleBuilder.Candle c) {
         String start = java.time.Instant.ofEpochMilli(c.startMillis()).atZone(IST).toLocalTime().toString();
