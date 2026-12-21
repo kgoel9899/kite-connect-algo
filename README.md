@@ -61,13 +61,13 @@ too: after 09:55 each picked stock's daily history is checked a few a second, an
 daily candle before today is dropped (`momentum.exclude-listing-day`; a stock that signals before
 its turn is checked on the spot). At 09:55 a stock whose open, high, low and last price are all the
 same has only traded in a call auction, as an IPO does before 10:00 on its first day, and is left
-out at once (`momentum.exclude-auction-only`). From 10:00, each stock's ticks are cut into
-15-second candles (10:00:00-10:00:15, 10:00:15-10:00:30...). When a candle ends (checked one second
-later, at 10:00:16), a close at least 0.8% above its open buys and 0.8% below sells short, intraday
-(MIS); the candle's high and low are not used (`momentum.signal-on-candle-close`; false brings back
-the older rolling 15-second window). The candle must also trade at least 3 times the volume of every
-one of the 15 candles before it (so 3 times the biggest), a 15-second stretch with no trades counting as zero; a stock watched for
-under 15 candles cannot signal yet (`momentum.volume-multiple`, 0 turns this off;
+out at once (`momentum.exclude-auction-only`). Each stock's ticks are cut into
+30-second candles (10:00:00-10:00:30, 10:00:30-10:01:00...; `momentum.window-seconds`). When a candle ends (checked one second
+later, at 10:00:31), a close at least 1% above its open buys and 1% below sells short, intraday
+(MIS; `momentum.move-pct`), from 10:30 (`momentum.entry-start`; a candle that started earlier is not used); the candle's high and low are not used (`momentum.signal-on-candle-close`; false brings back
+the older rolling window). The candle must also trade at least 3 times the volume of every
+one of the 8 candles (4 minutes) before it (so 3 times the biggest), a 30-second stretch with no trades counting as zero; a stock watched for
+under 8 candles cannot signal yet (`momentum.volume-multiple`, 0 turns this off;
 `momentum.volume-lookback-candles`). The trade is not entered at once: it waits for the price to go
 above that candle's high (below its low for a sell) and is cancelled if that has not happened within
 2 minutes or by 15:15 (`momentum.entry-on-breakout`, `momentum.breakout-wait-seconds`). At the signal,
