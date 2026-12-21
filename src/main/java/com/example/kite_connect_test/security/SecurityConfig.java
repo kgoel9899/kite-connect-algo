@@ -36,7 +36,8 @@ import java.time.Duration;
 /**
  * One user may log in to the page and the API. The username comes from KITE_UI_USERNAME (default kg) and the
  * password from KITE_UI_PASSWORD, both read from Parameter Store on EC2. With no password set, nobody can log
- * in, but trading still runs. Five wrong passwords from one IP lock that IP out for 15 minutes.
+ * in, but trading still runs. Five wrong passwords from one IP lock that IP out for 15 minutes. The login page has a
+ * "Remember me" box that keeps that one browser logged in for 30 days (see {@link RememberDevice}).
  */
 @Configuration
 @EnableWebSecurity
@@ -77,7 +78,10 @@ public class SecurityConfig {
     }
 
     @Bean
-    public SecurityFilterChain securityFilterChain(HttpSecurity http, LoginAttempts attempts) throws Exception {
+    public SecurityFilterChain securityFilterChain(HttpSecurity http, LoginAttempts attempts, UserDetailsService users,
+                                                   @Value("${kite.api.secret:}") String apiSecret,
+                                                   @Value("${ui.login.password:}") String password,
+                                                   @Value("${server.ssl.enabled:false}") boolean https) throws Exception {
         SimpleUrlAuthenticationFailureHandler toLoginError = new SimpleUrlAuthenticationFailureHandler("/login?error");
         SavedRequestAwareAuthenticationSuccessHandler toWhereYouWere = new SavedRequestAwareAuthenticationSuccessHandler();
         toWhereYouWere.setDefaultTargetUrl("/index.html");
@@ -108,6 +112,12 @@ public class SecurityConfig {
                     .defaultAuthenticationEntryPointFor(new HttpStatusEntryPoint(HttpStatus.UNAUTHORIZED), API_CALL)
                     .defaultAuthenticationEntryPointFor(new LoginUrlAuthenticationEntryPoint("/login"), AnyRequestMatcher.INSTANCE))
             .addFilterBefore(new LockoutFilter(attempts, toLoginError), UsernamePasswordAuthenticationFilter.class);
+
+        RememberDevice remember = RememberDevice.create(apiSecret, password, users, https);
+        if (remember != null) {
+            http.rememberMe(r -> r.rememberMeServices(remember).key(remember.getKey()));
+            log.info("Login page offers 'Remember me' for {} days", RememberDevice.VALID_FOR.toDays());
+        }
         return http.build();
     }
 

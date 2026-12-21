@@ -258,6 +258,13 @@ IP out for 15 minutes. Sessions last 8 hours; **Log out** is at the top right of
 API calls without a session get `401`; page visits, including `/api/strategy/login` and the Kite
 callback, go to the login page and carry on to where you were once you sign in.
 
+Tick **Remember me on this computer** on the login page to keep that one browser logged in for
+30 days, across the new EC2 instance each day. The browser gets a signed cookie (HttpOnly,
+SameSite=Lax, https-only when https is on); other browsers and devices still need the password.
+The cookie is signed with a key derived from `KITE_API_SECRET` and a fingerprint of the page
+password, so changing either one logs out every remembered browser. **Log out** removes it from
+that browser.
+
 https is switched on with Spring Boot's own settings, which the start script sets only when it
 finds the certificate:
 

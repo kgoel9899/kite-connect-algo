@@ -4,12 +4,16 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
+import jakarta.servlet.http.Cookie;
 import org.springframework.mock.web.MockHttpSession;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.hamcrest.Matchers.containsString;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
 @SpringBootTest(properties = {"kite.api.key=test-key", "kite.api.secret=test-secret",
@@ -67,5 +71,21 @@ class SecurityConfigTest {
         }
         mvc.perform(login("correct horse battery", "10.9.9.9")).andExpect(redirectedUrl("/login?error"));
         mvc.perform(login("correct horse battery", "10.9.9.10")).andExpect(redirectedUrl("/index.html"));
+    }
+
+    @Test
+    void rememberMeKeepsThisBrowserLoggedInWithoutASessionUntilLogout() throws Exception {
+        mvc.perform(get("/login")).andExpect(content().string(containsString("name='remember-me'")));
+
+        Cookie remembered = mvc.perform(login("correct horse battery", "10.0.0.3").param("remember-me", "on"))
+                .andExpect(redirectedUrl("/index.html")).andReturn().getResponse().getCookie("remember-me");
+        assertNotNull(remembered);
+
+        // no session, only the cookie: as on the next day's instance
+        mvc.perform(get("/api/momentum/status").cookie(remembered)).andExpect(status().isOk());
+
+        Cookie cleared = mvc.perform(get("/logout").cookie(remembered)).andReturn().getResponse().getCookie("remember-me");
+        assertNotNull(cleared);
+        assertEquals(0, cleared.getMaxAge());
     }
 }
