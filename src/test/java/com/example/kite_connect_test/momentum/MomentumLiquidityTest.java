@@ -126,4 +126,52 @@ class MomentumLiquidityTest {
         engine.closeCandlesForTest(TEN_AM + 60_000);
         assertEquals(1, engine.positions().size());
     }
+
+    private List<String> file(String pattern) throws Exception {
+        Path f = Files.list(tmp).filter(x -> x.getFileName().toString().matches(pattern)).findFirst().orElseThrow();
+        return Files.readAllLines(f);
+    }
+
+    @Test
+    void signalsFileCarriesTheCandleAndTheOrderBook() throws Exception {
+        engine();
+        upCandle(1008.95, 1009.05, 50_000, 250);   // skipped as thin
+        engine.stopAll();
+        engine = null;
+        List<String> lines = file("momentum-signals-\\d.*\\.csv");
+        assertTrue(lines.get(0).endsWith(",outcome,candle_start,candle_move_pct,candle_volume,volume_x,spread_pct,depth_qty,depth_x_qty,traded_cr_at_pick,traded_cr_at_signal"), lines.get(0));
+        assertTrue(lines.get(1).contains("skipped: top 5 sell orders hold 250"), lines.get(1));
+        assertTrue(lines.get(1).endsWith(",10:00,0.90,0,,0.010,250,,5.00,10.09"), lines.get(1));
+    }
+
+    @Test
+    void tradeFileCarriesSignalEntryAndExitTimes() throws Exception {
+        engine();
+        upCandle(1008.95, 1009.05, 50_000, 5_000);
+        tick(998, 30_000, 997.95, 998.05, 50_000, 5_000);
+        engine.stopAll();
+        engine = null;
+        List<String> lines = file("momentum-trades-\\d.*\\.csv");
+        assertTrue(lines.get(0).contains(",mode,signal_time,entry_time,exit_time,held_s,candle_start,"), lines.get(0));
+        assertTrue(lines.get(1).contains(",paper,10:00:16,10:00:16,10:00:30,14,10:00,0.90,"), lines.get(1));
+    }
+
+    @Test
+    void signalBeforeTheStartTimeIsRecordedWithWhatWouldHaveHappened() throws Exception {
+        MomentumProperties p = new MomentumProperties();
+        p.setVolumeMultiple(0);
+        p.setLogDir(tmp.toString());
+        p.setEntryOnBreakout(false);
+        p.setCapitalPerTrade(100_000);
+        p.setEntryStart(java.time.LocalTime.of(10, 30));
+        engine = new MomentumEngine(p, null, null, new MomentumEngineTest.FakeBroker(), new MomentumJournal(p), clock::get);
+        engine.startOrdersOnlyForTest();
+        engine.addToUniverse(ABC);
+        upCandle(1008.95, 1009.05, 50_000, 5_000);
+        assertTrue(engine.positions().isEmpty());
+        engine.stopAll();
+        engine = null;
+        List<String> lines = file("momentum-signals-\\d.*\\.csv");
+        assertTrue(lines.get(1).contains("skipped: before 10:30 (would have entered)"), lines.get(1));
+    }
 }

@@ -278,18 +278,21 @@ public class MomentumEngine implements TickListener {
                 if (prevClose < props.getMinPrevClose()) { belowBand++; continue; }
                 if (prevClose > props.getMaxPrevClose()) { aboveBand++; continue; }
                 double tradedValue = q.volumeTradedToday * q.averagePrice;
+                double gap = spreadPct(q);
                 for (int f = 0; f < floorsCrore.length; f++) if (tradedValue >= floorsCrore[f] * 1e7) atFloor[f]++;
                 if (tradedValue < minTraded) {
                     thinVolume++;
+                    journal.universe(inst.tradingsymbol, prevClose, tradedValue, gap, "traded less");
                     if (props.getTraceSymbols().contains(inst.tradingsymbol)) {
                         logger.info("TRACE {}: left out, traded only {} rupees today (needs {})", inst.tradingsymbol,
                                 Math.round(tradedValue), Math.round(minTraded));
                     }
                     continue;
                 }
-                double spread = spreadPct(q);
+                double spread = gap;
                 if (Double.isNaN(spread) || spread > props.getMaxSpreadPct()) {
                     wideSpread++;
+                    journal.universe(inst.tradingsymbol, prevClose, tradedValue, gap, "wider gap");
                     if (props.getTraceSymbols().contains(inst.tradingsymbol)) {
                         logger.info("TRACE {}: left out, buy-sell gap {}% (allowed {}%)", inst.tradingsymbol,
                                 Double.isNaN(spread) ? "n/a" : String.format("%.3f", spread), props.getMaxSpreadPct());
@@ -298,6 +301,7 @@ public class MomentumEngine implements TickListener {
                 }
                 if (props.isExcludeAuctionOnly() && tradedOnlyInAuction(q)) {
                     auctionOnly++;
+                    journal.universe(inst.tradingsymbol, prevClose, tradedValue, gap, "auction only");
                     logger.info("Momentum universe: leaving out {}: open, high, low and last price are all {}, so it has "
                             + "traded only in a call auction (an IPO on its listing day, or a relisted stock)",
                             inst.tradingsymbol, q.lastPrice);
@@ -307,6 +311,7 @@ public class MomentumEngine implements TickListener {
                         inst.tick_size, prevClose, q.lowerCircuitLimit, q.upperCircuitLimit, nextShard++ % shardCount);
                 universe.put(inst.instrument_token, sym);
                 tradedAtPick.put(inst.instrument_token, tradedValue);
+                journal.universe(inst.tradingsymbol, prevClose, tradedValue, gap, "watched");
                 if (isTraced(sym)) {
                     logger.info("TRACE {}: token {}, prev close {}, circuits {} - {}, tick {}, shard {}", sym.tradingSymbol(),
                             sym.token(), prevClose, sym.lowerCircuit(), sym.upperCircuit(), sym.tickSize(), sym.shard());
@@ -728,9 +733,17 @@ public class MomentumEngine implements TickListener {
         }
         if (size >= props.getMovePct()) {
             boolean up = movePct > 0;
+            double volumeX = maxVolume > 0 ? (double) c.volume() / maxVolume : Double.NaN;
+            MomentumPosition.SignalFacts facts = new MomentumPosition.SignalFacts(c.startMillis(), movePct, c.volume(), volumeX,
+                    liquidity(st, up, ltp));
             if (Instant.ofEpochMilli(c.startMillis()).atZone(IST).toLocalTime().isBefore(props.getEntryStart())) {
                 logger.debug("Momentum {} {} candle {} started before {}; not used", st.sym.tradingSymbol(), up ? "UP" : "DOWN",
                         timeIst(c.startMillis()), props.getEntryStart());
+                // recorded anyway, so signals before the start time can be judged later
+                String would = st.volumes != null ? volumeTooLow(c.volume(), maxVolume) : null;
+                if (would == null) would = tooThin(facts.liquidity(), up, ltp, props.isEntryOnBreakout() ? (up ? c.high() : c.low()) : 0);
+                journalSignal(st.sym, up, ltp, c.open(), "skipped: before " + props.getEntryStart()
+                        + (would == null ? " (would have entered)" : " (and " + would + ")"), facts);
                 return;
             }
             MomentumPosition pos = openByToken.get(st.sym.token());
@@ -745,7 +758,7 @@ public class MomentumEngine implements TickListener {
                 if (low != null) {
                     logger.info("Momentum {} {} signal skipped: {} ({}s candle from {}, {}%)", st.sym.tradingSymbol(),
                             up ? "UP" : "DOWN", low, props.getWindowSeconds(), timeIst(c.startMillis()), fmt2(movePct));
-                    journalSignal(st.sym, up, ltp, c.open(), "skipped: " + low);
+                    journalSignal(st.sym, up, ltp, c.open(), "skipped: " + low, facts);
                     return;
                 }
             }
@@ -755,14 +768,13 @@ public class MomentumEngine implements TickListener {
                     maxVolume > 0 ? " (" + fmt2((double) c.volume() / maxVolume) + "x the biggest of the last "
                             + props.getVolumeLookbackCandles() + ")" : "", ltp);
             double breakout = props.isEntryOnBreakout() ? (up ? c.high() : c.low()) : 0;
-            MomentumPosition.Liquidity liq = liquidity(st, up, ltp);
-            String thin = tooThin(liq, up, ltp, breakout);
+            String thin = tooThin(facts.liquidity(), up, ltp, breakout);
             if (thin != null) {
                 logger.info("Momentum {} {} signal skipped: {}", st.sym.tradingSymbol(), up ? "UP" : "DOWN", thin);
-                journalSignal(st.sym, up, ltp, c.open(), "skipped: " + thin);
+                journalSignal(st.sym, up, ltp, c.open(), "skipped: " + thin, facts);
                 return;
             }
-            onSignal(st.sym, up, ltp, c.open(), atMillis, breakout, liq);
+            onSignal(st.sym, up, ltp, c.open(), atMillis, breakout, facts);
         } else if (props.getNearMissFraction() > 0 && size >= props.getMovePct() * props.getNearMissFraction()) {
             stats.nearMisses.increment();
             logger.debug("Momentum near miss {}: {}s candle from {} moved {}% open to close (needs {}%)", st.sym.tradingSymbol(),
@@ -833,6 +845,9 @@ public class MomentumEngine implements TickListener {
         }
         checkTickQuality(st, ltp, atMillis, exchangeAtMillis);
         if (volume > st.lastVolume) st.lastVolume = volume;
+        // the candle this tick may close ended before it, so it keeps the order book of its own last tick
+        double candleBid = st.bestBid, candleAsk = st.bestAsk;
+        long candleBidQty = st.bidQty5, candleAskQty = st.askQty5;
         if (bestBid > 0 || bestAsk > 0 || bidQty5 > 0 || askQty5 > 0) {
             st.depthSeen = true;
             st.bestBid = bestBid;
@@ -858,7 +873,7 @@ public class MomentumEngine implements TickListener {
         } else {
             rollingWindowSignal(st, pos, ltp, atMillis, exchangeAtMillis, volume);
         }
-        writeCandle(st, ltp, atMillis, exchangeAtMillis, volume);
+        writeCandle(st, ltp, atMillis, exchangeAtMillis, volume, candleBid, candleAsk, candleBidQty, candleAskQty);
         st.lastPrice = ltp;
         st.lastArrivalAt = atMillis;
         st.ticks++;
@@ -887,13 +902,14 @@ public class MomentumEngine implements TickListener {
                         fmt2(Math.abs(ltp - w.lastReference()) / w.lastReference() * 100), props.getWindowSeconds(),
                         fmt2(w.min()), fmt2(w.max()), w.size());
                 boolean up = s == PriceWindow.Signal.UP;
-                MomentumPosition.Liquidity liq = liquidity(st, up, ltp);
-                String thin = tooThin(liq, up, ltp, 0);
+                MomentumPosition.SignalFacts facts = new MomentumPosition.SignalFacts(atMillis,
+                        (ltp - w.lastReference()) / w.lastReference() * 100, 0, Double.NaN, liquidity(st, up, ltp));
+                String thin = tooThin(facts.liquidity(), up, ltp, 0);
                 if (thin != null) {
                     logger.info("Momentum {} {} signal skipped: {}", st.sym.tradingSymbol(), s, thin);
-                    journalSignal(st.sym, up, ltp, w.lastReference(), "skipped: " + thin);
+                    journalSignal(st.sym, up, ltp, w.lastReference(), "skipped: " + thin, facts);
                 } else {
-                    onSignal(st.sym, up, ltp, w.lastReference(), atMillis, 0, liq);
+                    onSignal(st.sym, up, ltp, w.lastReference(), atMillis, 0, facts);
                 }
             }
         } else if (props.getNearMissFraction() > 0 && w.size() > 1
@@ -911,12 +927,13 @@ public class MomentumEngine implements TickListener {
     }
 
     /** The candles written to momentum-candles-&lt;date&gt;.csv. */
-    private void writeCandle(SymbolState st, double ltp, long atMillis, long exchangeAtMillis, long volume) {
+    private void writeCandle(SymbolState st, double ltp, long atMillis, long exchangeAtMillis, long volume,
+                             double bid, double ask, long bidQty5, long askQty5) {
         if (st.candle != null) {
             CandleBuilder.Candle c = st.candle.onTick(exchangeAtMillis > 0 ? exchangeAtMillis : atMillis, ltp, volume);
             if (c != null) {
                 stats.candles.increment();
-                journal.candle(st.sym, c);
+                journal.candle(st.sym, c, bid, ask, bidQty5, askQty5);
                 if (st.traced) {
                     logger.info("TRACE {} candle {} O {} H {} L {} C {} vol {} ticks {}", st.sym.tradingSymbol(),
                             timeIst(c.startMillis()), c.open(), c.high(), c.low(), c.close(), c.volume(), c.ticks());
@@ -965,21 +982,21 @@ public class MomentumEngine implements TickListener {
      *                 to sell) before entering, for up to breakoutWaitSeconds
      */
     private void onSignal(MomentumSymbol sym, boolean up, double ltp, double reference, long atMillis, double breakout,
-                          MomentumPosition.Liquidity liquidity) {
+                          MomentumPosition.SignalFacts facts) {
         String skip = entryBlocker(sym, up, ltp);
         if (skip == null && props.isExcludeListingDay() && Boolean.FALSE.equals(listedBeforeToday(sym.token()))) {
             skip = "listed today";   // not checked in the background yet, so checked now
         }
         if (skip != null) {
             logger.info("Momentum {} {} signal skipped: {}", sym.tradingSymbol(), up ? "UP" : "DOWN", skip);
-            journalSignal(sym, up, ltp, reference, "skipped: " + skip);
+            journalSignal(sym, up, ltp, reference, "skipped: " + skip, facts);
             return;
         }
         boolean waitForBreakout = breakout > 0 && (up ? ltp < breakout : ltp > breakout);
         int qty = (int) Math.floor(props.getCapitalPerTrade() / (waitForBreakout ? Math.max(ltp, breakout) : ltp));
         if (qty < 1) {
             logger.info("Momentum {} signal skipped: price above capital per trade", sym.tradingSymbol());
-            journalSignal(sym, up, ltp, reference, "skipped: price above capital per trade");
+            journalSignal(sym, up, ltp, reference, "skipped: price above capital per trade", facts);
             return;
         }
         MomentumPosition pos;
@@ -992,17 +1009,18 @@ public class MomentumEngine implements TickListener {
             int taken = paperFree ? liveTradesToday : tradesToday;
             if (limited && open >= props.getMaxOpenPositions()) {
                 logger.info("Momentum {} signal skipped: {} trades already open", sym.tradingSymbol(), open);
-                journalSignal(sym, up, ltp, reference, "skipped: max open positions");
+                journalSignal(sym, up, ltp, reference, "skipped: max open positions", facts);
                 return;
             }
             if (limited && taken >= props.getMaxTradesPerDay()) {
                 logger.info("Momentum {} signal skipped: {} trades taken today", sym.tradingSymbol(), taken);
-                journalSignal(sym, up, ltp, reference, "skipped: max trades today");
+                journalSignal(sym, up, ltp, reference, "skipped: max trades today", facts);
                 return;
             }
             pos = new MomentumPosition("M" + idSeq.incrementAndGet(), sym, up, ltp, reference, atMillis, props.isLive());
             pos.afterLossLimit = afterPaperLossLimit();
-            pos.liquidity = liquidity;
+            pos.facts = facts;
+            pos.liquidity = facts == null ? null : facts.liquidity();
             if (pos.afterLossLimit) tradesAfterLossLimit++;
             if (openByToken.putIfAbsent(sym.token(), pos) != null) return;
             openCount++;
@@ -1013,7 +1031,7 @@ public class MomentumEngine implements TickListener {
         positions.add(pos);
         pos.requestedQty = qty;
         pos.lastPrice = ltp;
-        journalSignal(sym, up, ltp, reference, "entering " + pos.id);
+        journalSignal(sym, up, ltp, reference, "entering " + pos.id, facts);
         logger.info("Momentum {}: {} {} x{} after {}% move from {} to {} ({})", pos.id, up ? "BUY" : "SELL",
                 sym.tradingSymbol(), qty, String.format("%.2f", StopMath.profitPct(up, reference, ltp)),
                 reference, ltp, props.isLive() ? "live" : "paper");
@@ -2033,7 +2051,12 @@ public class MomentumEngine implements TickListener {
     }
 
     private void journalSignal(MomentumSymbol sym, boolean up, double ltp, double reference, String outcome) {
-        journal.signal(sym, up, ltp, reference, outcome, afterPaperLossLimit());
+        journalSignal(sym, up, ltp, reference, outcome, null);
+    }
+
+    private void journalSignal(MomentumSymbol sym, boolean up, double ltp, double reference, String outcome,
+                               MomentumPosition.SignalFacts facts) {
+        journal.signal(sym, up, ltp, reference, outcome, afterPaperLossLimit(), facts);
     }
     List<MomentumPosition> positions() { return positions; }
     Set<String> universeSymbolsForTest() {

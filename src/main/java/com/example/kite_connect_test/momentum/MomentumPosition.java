@@ -41,6 +41,11 @@ public final class MomentumPosition {
      */
     record Liquidity(double spreadPct, long depthQty, double tradedAtPickRupees, double tradedNowRupees) {}
 
+    /** The signal candle behind a trade or a skipped signal: its start, open-to-close move, volume and that volume over the biggest before it (NaN if unknown). */
+    record SignalFacts(long candleStartMillis, double movePct, long volume, double volumeX, Liquidity liquidity) {}
+
+    SignalFacts facts;
+
     /** Stop in percent of entry; -2 means 2% against the trade. */
     double stopPct;
     double stopTrigger;

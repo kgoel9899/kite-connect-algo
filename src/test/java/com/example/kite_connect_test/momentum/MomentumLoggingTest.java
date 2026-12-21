@@ -90,8 +90,8 @@ class MomentumLoggingTest {
         Path file = Files.list(tmp).filter(f -> f.getFileName().toString().startsWith("momentum-candles-"))
                 .findFirst().orElseThrow();
         List<String> lines = Files.readAllLines(file);
-        assertEquals("start,symbol,open,high,low,close,volume,ticks", lines.get(0));
-        assertTrue(lines.get(1).startsWith("10:00,ABC,1000.00,1006.50,1000.00,1006.50,100,2"), lines.get(1));
+        assertEquals("start,symbol,open,high,low,close,volume,ticks,bid,ask,bid_qty5,ask_qty5", lines.get(0));
+        assertEquals("10:00,ABC,1000.00,1006.50,1000.00,1006.50,100,2,,,0,0", lines.get(1));   // no order book in these ticks
     }
 
     @Test

@@ -173,12 +173,20 @@ uploads the `logs/` folder to S3 at shutdown. Search the file for these prefixes
 | `closed at` | Exit price, reason, best profit, time held, trade P&L and day P&L. |
 | `TRACE <symbol>` | Every tick, window and candle for the stocks in `momentum.trace-symbols`. |
 
-Next to the log, `momentum-candles-<date>.csv` holds one row per watched stock per 15-second
-(`candle-seconds`) candle all day (open, high, low, close, volume, tick count), about 75 MB a day,
-so the feed can be checked against a Kite chart and other signal settings can be replayed on the
-same day. The trades files end with the stock's liquidity at the signal: `spread_pct`, `depth_qty`
-(top 5 levels the entry traded against), `depth_x_qty`, and traded value in crore at the 09:55 pick
-and at the signal.
+Next to the log, under `logs/` (copied to S3 at shutdown), the CSVs for later analysis:
+
+- `momentum-candles-<date>.csv`: one row per watched stock per 15-second (`candle-seconds`) candle
+  all day, traded stocks included (open, high, low, close, volume, tick count, and the best bid, best
+  ask and top-5 quantity of each side at the candle's last tick), about 100 MB a day, so other signal
+  and stop settings can be replayed on the same day.
+- `momentum-universe-<date>.csv`: every stock in the price band at 09:55, with its traded value in
+  crore, buy-sell gap and whether it was watched or why not.
+- `momentum-signals-<date>.csv`: every signal, taken or skipped and why, with its candle (start,
+  move, volume, volume over the biggest before it) and the order book at the signal. Signals before
+  `entry-start` are recorded too, with what would have happened.
+- `momentum-trades-<date>.csv` and `momentum-trades-tight-stop-<date>.csv`: each closed trade with
+  signal, entry and exit times, seconds held, the same candle and order-book columns, and traded value
+  in crore at the 09:55 pick and at the signal. `momentum-events-<date>.csv` has each entry and trail step.
 `GET /api/momentum/status` returns the same counters for the whole day.
 
 ## Architecture
