@@ -44,6 +44,7 @@ class MomentumBreakoutEntryTest {
         MomentumProperties p = new MomentumProperties();
         p.setVolumeMultiple(0);   // these tests feed no volume; MomentumCandleSignalTest covers the volume check
         p.setInitialStopPct(2);   // the prices below were worked out with a 2% starting stop
+        p.setUnsubscribeAfterTrade(true);   // the two tests below check the unsubscribe
         p.setLogDir(tmp.toString());
         p.setLive(live);
         p.setExcludeListingDay(false);

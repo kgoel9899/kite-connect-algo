@@ -81,6 +81,7 @@ class MomentumUniverseTest {
         p.setVolumeMultiple(0);   // these tests feed no volume; MomentumCandleSignalTest covers the volume check
         p.setLogDir(tmp.toString());
         p.setExcludeListingDay(false);   // the history check has its own test
+        p.setMinTradedValue(10_000_000);   // the quotes below were laid out around a 1 crore bar
         long at955 = ZonedDateTime.of(2026, 12, 16, 9, 55, 0, 0, ZoneId.of("Asia/Kolkata")).toInstant().toEpochMilli();
         MomentumEngine engine = new MomentumEngine(p, ticker, kite, new MomentumEngineTest.FakeBroker(), new MomentumJournal(p), () -> at955);
         try {
@@ -105,6 +106,7 @@ class MomentumUniverseTest {
         MomentumProperties p = new MomentumProperties();
         p.setVolumeMultiple(0);   // these tests feed no volume; MomentumCandleSignalTest covers the volume check
         p.setLogDir(tmp.toString());
+        p.setMinTradedValue(10_000_000);
         MomentumEngine engine = new MomentumEngine(p, null, null, new MomentumEngineTest.FakeBroker(), new MomentumJournal(p), () -> 0L);
         try {
             assertEquals(10_000_000, engine.scaledMinTradedValue(java.time.LocalTime.of(9, 55)), 1e-6);

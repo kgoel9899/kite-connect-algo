@@ -32,7 +32,16 @@ public class MomentumProperties {
     /** The stocks to watch are picked at this time (IST), from what each has traded so far today. */
     private LocalTime selectionTime = LocalTime.of(9, 55);
     /** Rupees a stock must have traded today by the selection time (volume x average price) to be watched. */
-    private double minTradedValue = 10_000_000;
+    private double minTradedValue = 30_000_000;
+
+    // ---- liquidity at each signal (needs tickMode full; 0 turns a check off) ----
+    /** At the signal, the best buy and sell prices must be within this percent of each other. */
+    private double signalMaxSpreadPct = 0.1;
+    /**
+     * At the signal, the top 5 levels of the side the entry trades against (sell orders for a buy, buy
+     * orders for a short) must hold at least this many times the trade's quantity.
+     */
+    private double signalDepthMultiple = 3.0;
 
     // ---- signal ----
     /** Length of the signal candle (or of the rolling window when signalOnCandleClose is false). */
@@ -62,7 +71,7 @@ public class MomentumProperties {
     /** Leave out stocks with no daily candle before today in Kite's history: they listed today. Checked in the background after the selection, and on the spot for a stock that signals before its check. */
     private boolean excludeListingDay = true;
     /** Unsubscribe a stock once its trade for the day has closed (or its entry was dropped) and it cannot trade again today. */
-    private boolean unsubscribeAfterTrade = true;
+    private boolean unsubscribeAfterTrade = false;
     /** Days of daily history to look back over for an earlier candle. */
     private int listingLookbackDays = 30;
     /** Gap between two history calls; Kite allows 3 a second, shared with the other strategies. */
@@ -162,7 +171,7 @@ public class MomentumProperties {
     /** Moves of at least this share of move-pct that did not trigger are logged at DEBUG as near misses. */
     private double nearMissFraction = 0.75;
     /** Candle length written to momentum-candles-&lt;date&gt;.csv. 0 turns candles off. */
-    private int candleSeconds = 60;
+    private int candleSeconds = 15;
     /** Every tick of these symbols is logged, with the window's min and max. Comma-separated, e.g. RELIANCE,TCS */
     private java.util.Set<String> traceSymbols = new java.util.HashSet<>();
 }

@@ -48,8 +48,9 @@ on only once the logs justify it.
 ## 15-second momentum strategy
 
 Package `momentum`. At 09:55 it picks the NSE stocks whose previous close is between ₹200 and
-₹6,000 and that have traded at least ₹1 crore so far that day (`momentum.min-traded-value`,
-volume times average price), and watches only those for the rest of the day. ETFs and liquid
+₹6,000 and that have traded at least ₹3 crore so far that day (`momentum.min-traded-value`,
+volume times average price), and watches only those for the rest of the day. The log also says how
+many stocks in the price band traded at least 1, 3, 5 and 10 crore, to tune that bar. ETFs and liquid
 or gilt funds are left out (`momentum.exclude-funds`), and so is any stock whose best buy and
 best sell price are more than 0.25% apart at 09:55 (`momentum.max-spread-pct`). The app's page
 shows momentum's trades under Trade History, in a Buy trades table and a Sell trades table, each with its
@@ -69,11 +70,15 @@ one of the 15 candles before it (so 3 times the biggest), a 15-second stretch wi
 under 15 candles cannot signal yet (`momentum.volume-multiple`, 0 turns this off;
 `momentum.volume-lookback-candles`). The trade is not entered at once: it waits for the price to go
 above that candle's high (below its low for a sell) and is cancelled if that has not happened within
-2 minutes or by 15:15 (`momentum.entry-on-breakout`, `momentum.breakout-wait-seconds`). Live, this is an
+2 minutes or by 15:15 (`momentum.entry-on-breakout`, `momentum.breakout-wait-seconds`). At the signal,
+the order book from the stock's latest full-mode tick must take the trade: best buy and sell at most
+0.1% apart (`momentum.signal-max-spread-pct`), and the top 5 levels the entry trades against (sell
+orders for a buy, buy orders for a short) holding at least 3 times the trade's quantity
+(`momentum.signal-depth-multiple`); otherwise the signal is skipped with the reason. 0 turns either off. Live, this is an
 SL entry order with the trigger at the high; if the price is already past the high when the candle
-is checked, it enters at once. For real trades, a waiting entry takes one of the open-trade slots. Each stock trades at most once a day, so once
-its trade closes, or its waiting entry is dropped, it is unsubscribed for the rest of the day
-(`momentum.unsubscribe-after-trade`), unless another strategy was already watching it. The stop starts 1% away and stays there until the trade is up 2%; from then it sits 2% below
+is checked, it enters at once. For real trades, a waiting entry takes one of the open-trade slots. Each stock trades at most once a day. It stays
+watched after its trade so its candles cover the whole day; `momentum.unsubscribe-after-trade=true`
+unsubscribes it once its trade closes or its waiting entry is dropped, unless another strategy was already watching it. The stop starts 1% away and stays there until the trade is up 2%; from then it sits 2% below
 the best whole percent reached: cost at +2%, +1% at +3%, +2% at +4%, and so on (`momentum.initial-stop-pct`,
 `momentum.trail-step-pct`, `momentum.trail-lag-pct`). Alongside every momentum trade, a paper-only companion
 at the same entry and quantity tries a tighter start: it starts 0.75% away and then trails exactly like the main trade,
@@ -168,8 +173,12 @@ uploads the `logs/` folder to S3 at shutdown. Search the file for these prefixes
 | `closed at` | Exit price, reason, best profit, time held, trade P&L and day P&L. |
 | `TRACE <symbol>` | Every tick, window and candle for the stocks in `momentum.trace-symbols`. |
 
-Next to the log, `momentum-candles-<date>.csv` holds one row per stock per `candle-seconds` candle
-(open, high, low, close, volume, tick count), so the feed can be checked against a Kite chart.
+Next to the log, `momentum-candles-<date>.csv` holds one row per watched stock per 15-second
+(`candle-seconds`) candle all day (open, high, low, close, volume, tick count), about 75 MB a day,
+so the feed can be checked against a Kite chart and other signal settings can be replayed on the
+same day. The trades files end with the stock's liquidity at the signal: `spread_pct`, `depth_qty`
+(top 5 levels the entry traded against), `depth_x_qty`, and traded value in crore at the 09:55 pick
+and at the signal.
 `GET /api/momentum/status` returns the same counters for the whole day.
 
 ## Architecture

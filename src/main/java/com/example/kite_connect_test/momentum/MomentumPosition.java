@@ -31,6 +31,15 @@ public final class MomentumPosition {
     boolean entryTriggered;
     /** Paper trade taken after paper losses reached the daily loss limit, when real trading would have stopped. */
     boolean afterLossLimit;
+    /** The stock's liquidity when the signal came, for the trades CSV; null when unknown. */
+    Liquidity liquidity;
+
+    /**
+     * spreadPct: gap between best buy and sell; depthQty: quantity in the top 5 levels the entry trades against
+     * (NaN/-1 when no order book was seen); tradedAtPickRupees: traded value at the 9:55 pick; tradedNowRupees:
+     * volume traded today x last price at the signal.
+     */
+    record Liquidity(double spreadPct, long depthQty, double tradedAtPickRupees, double tradedNowRupees) {}
 
     /** Stop in percent of entry; -2 means 2% against the trade. */
     double stopPct;

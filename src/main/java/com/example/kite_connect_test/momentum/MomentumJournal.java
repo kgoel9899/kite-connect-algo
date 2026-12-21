@@ -71,9 +71,10 @@ public class MomentumJournal {
         synchronized (p) {
             line = String.join(",", now(), p.id, p.symbol.tradingSymbol(), p.isLong ? "BUY" : "SELL",
                     String.valueOf(p.qty), fmt(p.signalPrice), fmt(p.entryPrice), fmt(p.exitPrice),
-                    fmt(p.bestProfitPct), fmt(p.pnl()), csv(p.exitReason), p.live ? "live" : "paper");
+                    fmt(p.bestProfitPct), fmt(p.pnl()), csv(p.exitReason), p.live ? "live" : "paper") + liquidityColumns(p);
         }
-        append("momentum-trades" + (p.afterLossLimit ? AFTER_LOSS_LIMIT : ""), "time,id,symbol,side,qty,signal_price,entry,exit,best_profit_pct,pnl,exit_reason,mode", line);
+        append("momentum-trades" + (p.afterLossLimit ? AFTER_LOSS_LIMIT : ""), "time,id,symbol,side,qty,signal_price,entry,exit,best_profit_pct,pnl,exit_reason,mode"
+                + LIQUIDITY_HEADER, line);
     }
 
     /** The tight-stop companion of a trade, once it has closed. */
@@ -82,10 +83,24 @@ public class MomentumJournal {
         synchronized (p) {
             line = String.join(",", now(), p.id, p.symbol.tradingSymbol(), p.isLong ? "BUY" : "SELL",
                     String.valueOf(p.qty), fmt(p.entryPrice), fmt(p.tightExitPrice),
-                    fmt(p.tightBestProfitPct), fmt(p.tightPnl()), csv(p.tightExitReason), "paper");
+                    fmt(p.tightBestProfitPct), fmt(p.tightPnl()), csv(p.tightExitReason), "paper") + liquidityColumns(p);
         }
         append("momentum-trades-tight-stop" + (p.afterLossLimit ? AFTER_LOSS_LIMIT : ""),
-                "time,id,symbol,side,qty,entry,exit,best_profit_pct,pnl,exit_reason,mode", line);
+                "time,id,symbol,side,qty,entry,exit,best_profit_pct,pnl,exit_reason,mode" + LIQUIDITY_HEADER, line);
+    }
+
+    /** Liquidity at the signal: buy-sell gap, top-5 quantity against the entry and that as a multiple of qty, traded value in crore. */
+    static final String LIQUIDITY_HEADER = ",spread_pct,depth_qty,depth_x_qty,traded_cr_at_pick,traded_cr_at_signal";
+
+    private static String liquidityColumns(MomentumPosition p) {
+        MomentumPosition.Liquidity l = p.liquidity;
+        if (l == null) return ",,,,,";
+        int qty = p.qty > 0 ? p.qty : p.requestedQty;
+        return "," + (Double.isNaN(l.spreadPct()) ? "" : String.format(Locale.ROOT, "%.3f", l.spreadPct()))
+                + "," + (l.depthQty() < 0 ? "" : String.valueOf(l.depthQty()))
+                + "," + (l.depthQty() < 0 || qty <= 0 ? "" : fmt((double) l.depthQty() / qty))
+                + "," + (l.tradedAtPickRupees() > 0 ? fmt(l.tradedAtPickRupees() / 1e7) : "")
+                + "," + (l.tradedNowRupees() > 0 ? fmt(l.tradedNowRupees() / 1e7) : "");
     }
 
     /** One row per finished candle per stock, for checking the tick feed against a chart afterwards. */

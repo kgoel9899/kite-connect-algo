@@ -30,6 +30,7 @@ class MomentumLoggingTest {
         p.setVolumeMultiple(0);   // these tests feed no volume; MomentumCandleSignalTest covers the volume check
         p.setLogDir(tmp.toString());
         p.setTraceSymbols(Set.of("ABC"));
+        p.setCandleSeconds(60);   // the ticks below were laid out for 1-minute candles
         engine = new MomentumEngine(p, null, null, new MomentumEngineTest.FakeBroker(), new MomentumJournal(p), () -> clock);
         engine.startOrdersOnlyForTest();
         engine.addToUniverse(ABC);
